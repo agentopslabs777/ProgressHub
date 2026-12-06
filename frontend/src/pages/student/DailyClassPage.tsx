@@ -8,8 +8,9 @@ import {
   Send, HelpCircle, ShieldCheck, ListOrdered, ClipboardCheck, Info,
   Award, Coins, Star, MessageSquare, Edit3, Lock
 } from 'lucide-react';
-import { studentApi, submissionsApi, authApi } from '@/services/api';
+import { studentApi, submissionsApi, authApi, checklistAssignmentsApi } from '@/services/api';
 import { PageTitle, StatusBadge, LoadingState, ErrorState } from '@/components/common/UIComponents';
+import { ChecklistTaskCard } from '@/components/checklist/ChecklistTaskCard';
 
 function safeHref(url?: string | null): string {
   const trimmed = (url ?? '').trim();
@@ -75,13 +76,47 @@ function DailyClassContent({ id }: { id: string }) {
   });
 
   const isReviewer = currentUser && (currentUser.role === 'admin' || currentUser.role === 'employee');
+  const [startingChecklistId, setStartingChecklistId] = useState<string | null>(null);
+  const [submittingChecklistId, setSubmittingChecklistId] = useState<string | null>(null);
+
+  const { data: dayChecklistAssignments = [] } = useQuery({
+    queryKey: ['day_checklist_assignments', id, studentIdParam, isReviewer],
+    queryFn: () =>
+      isReviewer && day?.program_id
+        ? checklistAssignmentsApi.listForProgram(day.program_id, studentIdParam, id)
+        : checklistAssignmentsApi.listMine(undefined, id),
+    enabled: !!id && !!currentUser && (!isReviewer || !!day?.program_id),
+  });
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ['student_day', id, studentIdParam] });
+    queryClient.invalidateQueries({ queryKey: ['day_checklist_assignments', id] });
+    queryClient.invalidateQueries({ queryKey: ['program_checklist_assignments'] });
+    queryClient.invalidateQueries({ queryKey: ['student_checklist_assignments'] });
     queryClient.invalidateQueries({ queryKey: ['student_program_progress'] });
     queryClient.invalidateQueries({ queryKey: ['my_programs'] });
     queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     queryClient.invalidateQueries({ queryKey: ['wallet'] });
+  };
+
+  const handleStartDayChecklist = async (templateId: string) => {
+    setStartingChecklistId(templateId);
+    try {
+      await checklistAssignmentsApi.start(templateId);
+      invalidateAll();
+    } finally {
+      setStartingChecklistId(null);
+    }
+  };
+
+  const handleSubmitDayChecklist = async (templateId: string, steps: string[]) => {
+    setSubmittingChecklistId(templateId);
+    try {
+      await checklistAssignmentsApi.submit(templateId, steps);
+      invalidateAll();
+    } finally {
+      setSubmittingChecklistId(null);
+    }
   };
 
   const toggleChecklistMutation = useMutation({
@@ -250,21 +285,47 @@ function DailyClassContent({ id }: { id: string }) {
   const completedRequired = requiredChecklist.filter((i: any) => i.completed).length;
   const allRequiredChecklistDone = requiredChecklist.length === 0 || completedRequired === requiredChecklist.length;
 
-  // Gated Progression Logic
+  // Selective Day Sections: only show what Admin configured/selected for this day
+  const hasSummary = Boolean(day.summary_url || day.summary_main || day.summary_english || day.summary_telugu);
+  const hasVideo = Boolean(day.video_url || day.summary_video_url);
+  const hasQuiz = Boolean(day.quiz_url || (day.quiz_questions && day.quiz_questions.length > 0));
+  const hasAssignment = Boolean(
+    day.assignment_url ||
+    day.description ||
+    checklist.length > 0 ||
+    tasks.length > 0 ||
+    dayChecklistAssignments.length > 0
+  );
+  const hasSubmission = Boolean(day.require_google_drive_submission);
+
+  // Gated Progression Logic (skipped sections count as done so they don't block)
   const isSummaryUnlocked = true;
-  const isSummaryDone = Boolean(localSummaryCompleted || activity.summary_viewed || day.is_completed);
+  const isSummaryDone = !hasSummary || Boolean(localSummaryCompleted || activity.summary_viewed || day.is_completed);
 
-  const isVideoUnlocked = Boolean(day.is_completed || isReviewer || isSummaryDone);
-  const isVideoDone = Boolean(localVideoCompleted || activity.video_watched || day.is_completed);
+  const isVideoUnlocked = !hasVideo || Boolean(day.is_completed || isReviewer || isSummaryDone);
+  const isVideoDone = !hasVideo || Boolean(localVideoCompleted || activity.video_watched || day.is_completed);
 
-  const isQuizUnlocked = Boolean(day.is_completed || isReviewer || (isVideoUnlocked && isVideoDone));
-  const isQuizDone = Boolean(localQuizCompleted || activity.quiz_completed || day.is_completed);
+  const isQuizUnlocked = !hasQuiz || Boolean(day.is_completed || isReviewer || (isVideoUnlocked && isVideoDone));
+  const isQuizDone = !hasQuiz || Boolean(localQuizCompleted || activity.quiz_completed || day.is_completed);
 
-  const isAssignmentUnlocked = Boolean(day.is_completed || isReviewer || (isQuizUnlocked && isQuizDone));
-  const isAssignmentDone = Boolean(localAssignmentCompleted || activity.assignment_completed || day.is_completed);
+  const isAssignmentUnlocked = !hasAssignment || Boolean(day.is_completed || isReviewer || (isQuizUnlocked && isQuizDone));
+  const isAssignmentDone = !hasAssignment || Boolean(localAssignmentCompleted || activity.assignment_completed || day.is_completed);
 
-  const isSubmissionUnlocked = Boolean(day.is_completed || isReviewer || (isAssignmentUnlocked && isAssignmentDone));
+  const isSubmissionUnlocked = !hasSubmission || Boolean(day.is_completed || isReviewer || (isAssignmentUnlocked && isAssignmentDone));
   const isSubmissionDone = Boolean(activeDrive || day.is_completed);
+
+  // Auto-select the first enabled tab when day loads
+  useEffect(() => {
+    const enabledTabs: Array<'summary' | 'video' | 'quiz' | 'assignment' | 'submission'> = [];
+    if (hasSummary) enabledTabs.push('summary');
+    if (hasVideo) enabledTabs.push('video');
+    if (hasQuiz) enabledTabs.push('quiz');
+    if (hasAssignment) enabledTabs.push('assignment');
+    if (hasSubmission) enabledTabs.push('submission');
+    if (enabledTabs.length > 0 && !enabledTabs.includes(activeTab)) {
+      setActiveTab(enabledTabs[0]);
+    }
+  }, [hasSummary, hasVideo, hasQuiz, hasAssignment, hasSubmission, activeTab]);
 
   const handleTabClick = (tab: 'summary' | 'video' | 'quiz' | 'assignment' | 'submission') => {
     if (tab === 'summary') {
@@ -382,18 +443,21 @@ function DailyClassContent({ id }: { id: string }) {
         </div>
       </div>
 
-      {/* 5 Clearly Defined Sections Navigation Bar */}
+      {/* Selective Sections Navigation Bar */}
       <div className="panel p-1.5 bg-[#edf2ee] border border-[#d8e2d8] rounded-2xl flex flex-wrap gap-1">
+        {hasSummary && (
         <button
           onClick={() => handleTabClick('summary')}
           className={`flex-1 min-w-[120px] rounded-xl py-2 px-3 text-xs font-bold transition flex items-center justify-center gap-1.5 ${
             activeTab === 'summary' ? 'bg-white text-[#21352d] shadow-xs' : 'text-[#5a6c63] hover:text-[#21352d]'
           }`}
         >
-          <BookOpen size={14} /> 1. Summary
+          <BookOpen size={14} /> Summary
           {isSummaryDone && <CheckCircle2 size={13} className="text-[#16a34a] ml-1 shrink-0" />}
         </button>
+        )}
 
+        {hasVideo && (
         <button
           onClick={() => handleTabClick('video')}
           className={`flex-1 min-w-[130px] rounded-xl py-2 px-3 text-xs font-bold transition flex items-center justify-center gap-1.5 ${
@@ -401,14 +465,16 @@ function DailyClassContent({ id }: { id: string }) {
             activeTab === 'video' ? 'bg-white text-[#21352d] shadow-xs' : 'text-[#5a6c63] hover:text-[#21352d]'
           }`}
         >
-          <Video size={14} /> 2. Main Class Video
+          <Video size={14} /> Main Class Video
           {!isVideoUnlocked ? (
             <Lock size={12} className="text-[#8b9991] ml-1 shrink-0" />
           ) : isVideoDone ? (
             <CheckCircle2 size={13} className="text-[#16a34a] ml-1 shrink-0" />
           ) : null}
         </button>
+        )}
 
+        {hasQuiz && (
         <button
           onClick={() => handleTabClick('quiz')}
           className={`flex-1 min-w-[120px] rounded-xl py-2 px-3 text-xs font-bold transition flex items-center justify-center gap-1.5 ${
@@ -416,14 +482,16 @@ function DailyClassContent({ id }: { id: string }) {
             activeTab === 'quiz' ? 'bg-white text-[#21352d] shadow-xs' : 'text-[#5a6c63] hover:text-[#21352d]'
           }`}
         >
-          <HelpCircle size={14} /> 3. Quiz
+          <HelpCircle size={14} /> Quiz
           {!isQuizUnlocked ? (
             <Lock size={12} className="text-[#8b9991] ml-1 shrink-0" />
           ) : isQuizDone ? (
             <CheckCircle2 size={13} className="text-[#16a34a] ml-1 shrink-0" />
           ) : null}
         </button>
+        )}
 
+        {hasAssignment && (
         <button
           onClick={() => handleTabClick('assignment')}
           className={`flex-1 min-w-[130px] rounded-xl py-2 px-3 text-xs font-bold transition flex items-center justify-center gap-1.5 ${
@@ -431,7 +499,7 @@ function DailyClassContent({ id }: { id: string }) {
             activeTab === 'assignment' ? 'bg-white text-[#21352d] shadow-xs' : 'text-[#5a6c63] hover:text-[#21352d]'
           }`}
         >
-          <CheckSquare size={14} /> 4. Assignment
+          <CheckSquare size={14} /> {dayChecklistAssignments.length > 0 && !day.assignment_url ? 'Checklists' : 'Assignment'}
           {!isAssignmentUnlocked ? (
             <Lock size={12} className="text-[#8b9991] ml-1 shrink-0" />
           ) : isAssignmentDone ? (
@@ -442,7 +510,9 @@ function DailyClassContent({ id }: { id: string }) {
             )
           )}
         </button>
+        )}
 
+        {hasSubmission && (
         <button
           onClick={() => handleTabClick('submission')}
           className={`flex-1 min-w-[160px] rounded-xl py-2 px-3 text-xs font-bold transition flex items-center justify-center gap-1.5 ${
@@ -459,6 +529,7 @@ function DailyClassContent({ id }: { id: string }) {
             <CheckCircle2 size={13} className="text-[#86efac] ml-1 shrink-0" />
           ) : null}
         </button>
+        )}
       </div>
 
       {/* SECTION 1: SUMMARY */}
@@ -957,7 +1028,33 @@ function DailyClassContent({ id }: { id: string }) {
             </div>
           )}
 
-          {/* Submission Guidance Callout Banner */}
+          {/* Day-by-Day Interactive Checklist Assignments */}
+          {dayChecklistAssignments.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="text-xs font-bold text-[#1e293b] uppercase tracking-wider flex items-center gap-1.5">
+                  <CheckSquare size={14} className="text-[#0056d2]" />
+                  Day {day.day_number} Checklist Assignments ({dayChecklistAssignments.length})
+                </h4>
+              </div>
+              <div className="space-y-3">
+                {dayChecklistAssignments.map((item) => (
+                  <ChecklistTaskCard
+                    key={item.id}
+                    item={item}
+                    onStart={handleStartDayChecklist}
+                    onSubmit={handleSubmitDayChecklist}
+                    isStarting={startingChecklistId === item.id}
+                    isSubmitting={submittingChecklistId === item.id}
+                    readOnly={Boolean(isReviewer)}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Submission Guidance Callout Banner (only if Google Drive Submission is enabled) */}
+          {hasSubmission && (
           <div className="rounded-xl border border-[#bce0cb] bg-[#f0fdf4] p-4 flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="text-xs font-bold text-[#14532d] flex items-center gap-1.5">
@@ -982,6 +1079,7 @@ function DailyClassContent({ id }: { id: string }) {
               <ArrowRight size={13} />
             </button>
           </div>
+          )}
 
           <div className="flex justify-between items-center pt-3 border-t border-[#edf1ee]">
             <button

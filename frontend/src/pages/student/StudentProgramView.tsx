@@ -1,13 +1,16 @@
 import React, { useState, useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'wouter';
 import {
   ArrowLeft, Check, Lock, Play, Layers, Clock, AlertCircle, Sparkles,
   ShieldCheck, Video, ListOrdered, ClipboardCheck, Info, ExternalLink,
-  UserCheck, Award, Eye
+  UserCheck, Award, Eye, CheckSquare
 } from 'lucide-react';
-import { studentApi, authApi } from '@/services/api';
+import { studentApi, authApi, checklistAssignmentsApi } from '@/services/api';
 import { PageTitle, StatusBadge, EmptyState, LoadingState, ErrorState } from '@/components/common/UIComponents';
+import { ChecklistTaskCard } from '@/components/checklist/ChecklistTaskCard';
+import { ProfileProgressOverview } from '@/components/checklist/ProfileProgressOverview';
+import { categoryMatches } from '@/lib/checklistProgress';
 
 function formatRemainingTime(seconds: number): string {
   if (seconds <= 0) return 'Unlocking now';
@@ -26,8 +29,12 @@ export function StudentProgramView() {
   const searchParams = new URLSearchParams(window.location.search);
   const urlStudentId = searchParams.get('student_id');
 
+  const queryClient = useQueryClient();
   const [selectedStudentId, setSelectedStudentId] = useState<string | undefined>(urlStudentId || undefined);
   const [selectedTrackId, setSelectedTrackId] = useState<string>('ALL');
+  const [selectedChecklistCategory, setSelectedChecklistCategory] = useState<string | null>(null);
+  const [startingChecklistId, setStartingChecklistId] = useState<string | null>(null);
+  const [submittingChecklistId, setSubmittingChecklistId] = useState<string | null>(null);
 
   const { data: user } = useQuery({
     queryKey: ['current_user'],
@@ -55,6 +62,47 @@ export function StudentProgramView() {
     queryFn: () => studentApi.getProgramProgress(id, selectedStudentId),
     enabled: !!id
   });
+
+  const { data: checklistAssignments = [] } = useQuery({
+    queryKey: ['program_checklist_assignments', id, selectedStudentId],
+    queryFn: () => checklistAssignmentsApi.listForProgram(id, selectedStudentId),
+    enabled: !!id
+  });
+
+  const invalidateChecklistQueries = () => {
+    queryClient.invalidateQueries({ queryKey: ['program_checklist_assignments', id] });
+    queryClient.invalidateQueries({ queryKey: ['student_checklist_assignments'] });
+    queryClient.invalidateQueries({ queryKey: ['reward_wallet'] });
+  };
+
+  const startChecklistMutation = useMutation({
+    mutationFn: (templateId: string) => checklistAssignmentsApi.start(templateId),
+    onSuccess: () => invalidateChecklistQueries(),
+  });
+
+  const submitChecklistMutation = useMutation({
+    mutationFn: ({ templateId, steps }: { templateId: string; steps: string[] }) =>
+      checklistAssignmentsApi.submit(templateId, steps),
+    onSuccess: () => invalidateChecklistQueries(),
+  });
+
+  const handleStartChecklist = async (templateId: string) => {
+    setStartingChecklistId(templateId);
+    try {
+      await startChecklistMutation.mutateAsync(templateId);
+    } finally {
+      setStartingChecklistId(null);
+    }
+  };
+
+  const handleSubmitChecklist = async (templateId: string, steps: string[]) => {
+    setSubmittingChecklistId(templateId);
+    try {
+      await submitChecklistMutation.mutateAsync({ templateId, steps });
+    } finally {
+      setSubmittingChecklistId(null);
+    }
+  };
 
   if (isLoading) return <LoadingState label="Loading learning tracks and day progression" />;
   if (isError) return <ErrorState error={(error as Error)?.message} retry={() => refetch()} />;
@@ -313,6 +361,50 @@ export function StudentProgramView() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* CHECKLIST ASSIGNMENTS SECTION */}
+      {checklistAssignments.length > 0 && (
+        <div className="space-y-6 pt-4">
+          <ProfileProgressOverview
+            items={checklistAssignments}
+            selectedCategory={selectedChecklistCategory}
+            onSelectCategory={setSelectedChecklistCategory}
+          />
+
+          <div className="space-y-4">
+            <h2 className="text-lg font-bold text-[#0f172a] flex items-center gap-2">
+              <CheckSquare size={18} className="text-[#0056d2]" />
+              {selectedChecklistCategory
+                ? `${selectedChecklistCategory} Checklist Assignments`
+                : 'Checklist Assignments'}
+            </h2>
+            <div className="grid grid-cols-1 gap-4">
+              {checklistAssignments
+                .filter((item) => {
+                  const matchesTrack =
+                    selectedTrackId === 'ALL' ||
+                    !item.track_id ||
+                    item.track_id === selectedTrackId;
+                  const matchesCat =
+                    !selectedChecklistCategory ||
+                    categoryMatches(item.category, selectedChecklistCategory);
+                  return matchesTrack && matchesCat;
+                })
+                .map((item) => (
+                  <ChecklistTaskCard
+                    key={item.id}
+                    item={item}
+                    onStart={handleStartChecklist}
+                    onSubmit={handleSubmitChecklist}
+                    isStarting={startingChecklistId === item.id}
+                    isSubmitting={submittingChecklistId === item.id}
+                    readOnly={Boolean(isFacultyOrAdmin)}
+                  />
+                ))}
+            </div>
+          </div>
         </div>
       )}
     </div>

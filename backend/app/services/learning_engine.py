@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 from backend.app.models.models import (
     Enrollment, LearningTrack, LearningDay, DayProgress, 
     ChecklistTemplateItem, ChecklistCompletion, DailyTask, TaskSubmission,
-    GoogleDriveSubmission, Notification, User
+    GoogleDriveSubmission, Notification, User,
+    ChecklistAssignmentTemplate, ChecklistAssignmentSubmission
 )
 from backend.app.permissions.permissions import log_audit
 
@@ -21,6 +22,8 @@ def evaluate_day_completion_data(
     task_subs_by_task: Dict[str, TaskSubmission],
     latest_drive: Optional[GoogleDriveSubmission],
     day_progress: Optional[DayProgress],
+    checklist_templates: Optional[List[ChecklistAssignmentTemplate]] = None,
+    checklist_subs_by_tpl: Optional[Dict[str, ChecklistAssignmentSubmission]] = None,
 ) -> Tuple[bool, List[str]]:
     """Evaluates whether all mandatory completion requirements for a day are satisfied using preloaded records."""
     pending_reasons = []
@@ -60,10 +63,22 @@ def evaluate_day_completion_data(
         elif latest_drive.status == "rejected":
             pending_reasons.append("Google Drive submission was rejected; new submission required")
 
-    # 4. Explicit teacher/admin approval requirement
+    # 4. Day-by-day Checklist Assignments
+    if checklist_templates:
+        subs_map = checklist_subs_by_tpl or {}
+        for tpl in checklist_templates:
+            sub = subs_map.get(tpl.id)
+            if not sub or sub.status in ("assigned", "started"):
+                pending_reasons.append(f"Checklist assignment '{tpl.title}' not submitted")
+            elif sub.status == "rejected":
+                pending_reasons.append(f"Checklist assignment '{tpl.title}' rejected; resubmission required")
+            elif sub.status != "verified":
+                pending_reasons.append(f"Checklist assignment '{tpl.title}' pending teacher approval")
+
+    # 5. Explicit teacher/admin approval requirement
     if day.require_approval or ("approval" in custom_reqs):
         if not day_progress or not day_progress.approved_at:
-            if not has_required_task and not requires_drive:
+            if not has_required_task and not requires_drive and not checklist_templates:
                 pending_reasons.append("Teacher/Admin sign-off approval required")
 
     return (len(pending_reasons) == 0, pending_reasons)
@@ -102,9 +117,32 @@ def get_program_tracks_days_status(
     tasks_by_day: Dict[str, List[DailyTask]] = defaultdict(list)
     task_subs_by_task: Dict[str, TaskSubmission] = {}
     latest_drive_by_day: Dict[str, GoogleDriveSubmission] = {}
+    checklist_templates_by_day: Dict[str, List[ChecklistAssignmentTemplate]] = defaultdict(list)
+    checklist_subs_by_tpl: Dict[str, ChecklistAssignmentSubmission] = {}
     user_names_by_id: Dict[str, str] = {}
 
     if day_ids:
+        chk_templates = (
+            db.query(ChecklistAssignmentTemplate)
+            .filter(
+                ChecklistAssignmentTemplate.day_id.in_(day_ids),
+                ChecklistAssignmentTemplate.active == True,
+            )
+            .all()
+        )
+        for ct in chk_templates:
+            if ct.day_id:
+                checklist_templates_by_day[ct.day_id].append(ct)
+        if chk_templates:
+            for cs in (
+                db.query(ChecklistAssignmentSubmission)
+                .filter(
+                    ChecklistAssignmentSubmission.enrollment_id == enrollment.id,
+                    ChecklistAssignmentSubmission.template_id.in_([ct.id for ct in chk_templates]),
+                )
+                .all()
+            ):
+                checklist_subs_by_tpl[cs.template_id] = cs
         req_items = (
             db.query(ChecklistTemplateItem)
             .filter(
@@ -185,6 +223,7 @@ def get_program_tracks_days_status(
 
             latest_drive = latest_drive_by_day.get(day.id)
             day_tasks = tasks_by_day.get(day.id, [])
+            day_chk_templates = checklist_templates_by_day.get(day.id, [])
 
             if is_completed:
                 day_status = "completed"
@@ -196,6 +235,12 @@ def get_program_tracks_days_status(
                     for t in day_tasks:
                         sub = task_subs_by_task.get(t.id)
                         if sub and sub.status in ("submitted", "under_review"):
+                            has_pending_review = True
+                            break
+                if not has_pending_review and day_chk_templates:
+                    for ct in day_chk_templates:
+                        csub = checklist_subs_by_tpl.get(ct.id)
+                        if csub and csub.status == "submitted":
                             has_pending_review = True
                             break
                 day_status = "pending_review" if has_pending_review else "available"
@@ -210,6 +255,8 @@ def get_program_tracks_days_status(
                 task_subs_by_task=task_subs_by_task,
                 latest_drive=latest_drive,
                 day_progress=prog,
+                checklist_templates=day_chk_templates,
+                checklist_subs_by_tpl=checklist_subs_by_tpl,
             )
 
             unlocked_by_user = user_names_by_id.get(prog.unlocked_by_id) if (prog and prog.unlocked_by_id) else None
@@ -298,6 +345,26 @@ def evaluate_day_completion(
         DayProgress.day_id == day.id,
     ).first()
 
+    chk_templates = (
+        db.query(ChecklistAssignmentTemplate)
+        .filter(
+            ChecklistAssignmentTemplate.day_id == day.id,
+            ChecklistAssignmentTemplate.active == True,
+        )
+        .all()
+    )
+    chk_subs_by_tpl: Dict[str, ChecklistAssignmentSubmission] = {}
+    if chk_templates:
+        for cs in (
+            db.query(ChecklistAssignmentSubmission)
+            .filter(
+                ChecklistAssignmentSubmission.enrollment_id == enrollment.id,
+                ChecklistAssignmentSubmission.template_id.in_([ct.id for ct in chk_templates]),
+            )
+            .all()
+        ):
+            chk_subs_by_tpl[cs.template_id] = cs
+
     return evaluate_day_completion_data(
         day=day,
         required_items=required_items,
@@ -306,6 +373,8 @@ def evaluate_day_completion(
         task_subs_by_task=task_subs_by_task,
         latest_drive=latest_drive,
         day_progress=day_progress,
+        checklist_templates=chk_templates,
+        checklist_subs_by_tpl=chk_subs_by_tpl,
     )
 
 def check_and_update_day_progress(

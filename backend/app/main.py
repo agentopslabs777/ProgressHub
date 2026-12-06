@@ -11,6 +11,8 @@ from backend.app.api.v1.employees import router as employees_router
 from backend.app.api.v1.teams import router as teams_router
 from backend.app.api.v1.programs import router as programs_router
 from backend.app.api.v1.checklists import router as checklists_router
+from backend.app.api.v1.checklist_assignments import router as checklist_assignments_router
+from backend.app.api.v1.interview_toolkits import router as interview_toolkits_router
 from backend.app.api.v1.enrollments import router as enrollments_router
 from backend.app.api.v1.tasks import router as tasks_router
 from backend.app.api.v1.student_learning import router as student_learning_router
@@ -80,6 +82,24 @@ def init_db():
                 if "program_id" not in c_cols:
                     conn.execute(text("ALTER TABLE conversations ADD COLUMN program_id VARCHAR(36)"))
 
+            # Check checklist_assignment_templates table
+            if "checklist_assignment_templates" in insp.get_table_names():
+                cat_cols = [c["name"] for c in insp.get_columns("checklist_assignment_templates")]
+                if "day_id" not in cat_cols:
+                    conn.execute(text("ALTER TABLE checklist_assignment_templates ADD COLUMN day_id VARCHAR(36)"))
+                if "require_approval" not in cat_cols:
+                    conn.execute(text("ALTER TABLE checklist_assignment_templates ADD COLUMN require_approval BOOLEAN DEFAULT FALSE"))
+
+            # Check checklist_assignment_submissions table
+            if "checklist_assignment_submissions" in insp.get_table_names():
+                cas_cols = [c["name"] for c in insp.get_columns("checklist_assignment_submissions")]
+                if "reviewer_id" not in cas_cols:
+                    conn.execute(text("ALTER TABLE checklist_assignment_submissions ADD COLUMN reviewer_id VARCHAR(36)"))
+                if "review_comments" not in cas_cols:
+                    conn.execute(text("ALTER TABLE checklist_assignment_submissions ADD COLUMN review_comments TEXT"))
+                if "reviewed_at" not in cas_cols:
+                    conn.execute(text("ALTER TABLE checklist_assignment_submissions ADD COLUMN reviewed_at TIMESTAMP"))
+
             conn.commit()
     except Exception as e:
         print("Database migration notice:", e)
@@ -126,6 +146,8 @@ _all_routers = [
     teams_router,
     programs_router,
     checklists_router,
+    checklist_assignments_router,
+    interview_toolkits_router,
     enrollments_router,
     tasks_router,
     student_learning_router,

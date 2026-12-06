@@ -8,7 +8,7 @@ import {
   CheckCircle2, ListOrdered, ClipboardCheck, Calendar, Send,
   FileSpreadsheet, UploadCloud, Download, AlertCircle, CheckCircle
 } from 'lucide-react';
-import { programsApi } from '@/services/api';
+import { programsApi, checklistAssignmentsApi, ChecklistAssignmentItem } from '@/services/api';
 import { PageTitle, StatusBadge, EmptyState, LoadingState, ErrorState, Modal } from '@/components/common/UIComponents';
 
 export function ProgramDetailPage() {
@@ -63,6 +63,20 @@ export function ProgramDetailPage() {
   const [dayTaskRequired, setDayTaskRequired] = useState(false);
   const [dayPublished, setDayPublished] = useState(true);
   const [dayPoints, setDayPoints] = useState<number>(20);
+  const [enableSummary, setEnableSummary] = useState(false);
+  const [enableVideo, setEnableVideo] = useState(false);
+  const [enableQuiz, setEnableQuiz] = useState(false);
+  const [enableAssignment, setEnableAssignment] = useState(false);
+  const [dayDraftChecklists, setDayDraftChecklists] = useState<
+    Array<{
+      title: string;
+      category: string;
+      customCategory: string;
+      points_reward: number;
+      require_approval: boolean;
+      steps: string[];
+    }>
+  >([]);
 
 // Live session form removed
 
@@ -76,6 +90,22 @@ export function ProgramDetailPage() {
   const [assignmentInstructions, setAssignmentInstructions] = useState('');
   const [assignmentUrl, setAssignmentUrl] = useState('');
 
+  // Checklist Assignment Modal form
+  const [checklistModalOpen, setChecklistModalOpen] = useState(false);
+  const [editingChecklistId, setEditingChecklistId] = useState<string | null>(null);
+  const [checklistTrackId, setChecklistTrackId] = useState<string>('');
+  const [checklistDayId, setChecklistDayId] = useState<string>('');
+  const [checklistCategory, setChecklistCategory] = useState<string>('LinkedIn Profile');
+  const [customChecklistCategory, setCustomChecklistCategory] = useState<string>('');
+  const [checklistTitle, setChecklistTitle] = useState('');
+  const [checklistDesc, setChecklistDesc] = useState('');
+  const [checklistSteps, setChecklistSteps] = useState<string[]>(['']);
+  const [checklistPoints, setChecklistPoints] = useState<number>(10);
+  const [checklistMinutes, setChecklistMinutes] = useState<number>(30);
+  const [checklistDifficulty, setChecklistDifficulty] = useState<string>('medium');
+  const [checklistRequireApproval, setChecklistRequireApproval] = useState<boolean>(false);
+  const [checklistOrder, setChecklistOrder] = useState<number | undefined>(undefined);
+
   const [formError, setFormError] = useState('');
 
   const { data: program, isLoading, isError, error, refetch } = useQuery({
@@ -83,6 +113,92 @@ export function ProgramDetailPage() {
     queryFn: () => programsApi.get(id),
     enabled: !!id
   });
+
+  const { data: checklistAssignments = [] } = useQuery({
+    queryKey: ['program_checklist_assignments', id],
+    queryFn: () => checklistAssignmentsApi.listForProgram(id),
+    enabled: !!id
+  });
+
+  const { data: pendingChecklistSubmissions = [] } = useQuery({
+    queryKey: ['pending_checklist_reviews', id],
+    queryFn: () => checklistAssignmentsApi.listPendingReviews(id),
+    enabled: !!id
+  });
+
+  const refreshChecklistAssignments = () => {
+    queryClient.invalidateQueries({ queryKey: ['program_checklist_assignments', id] });
+    queryClient.invalidateQueries({ queryKey: ['pending_checklist_reviews', id] });
+  };
+
+  const reviewChecklistMutation = useMutation({
+    mutationFn: ({ submissionId, action, comments }: { submissionId: string; action: 'approve' | 'reject'; comments?: string }) =>
+      checklistAssignmentsApi.reviewSubmission(submissionId, action, comments),
+    onSuccess: () => refreshChecklistAssignments(),
+    onError: (err: any) => alert(err.message || 'Failed to review checklist submission')
+  });
+
+  const createChecklistMutation = useMutation({
+    mutationFn: (payload: Parameters<typeof checklistAssignmentsApi.create>[1]) =>
+      checklistAssignmentsApi.create(id, payload),
+    onSuccess: () => {
+      refreshChecklistAssignments();
+      setChecklistModalOpen(false);
+    },
+    onError: (err: any) => setFormError(err.message || 'Failed to create checklist assignment')
+  });
+
+  const updateChecklistMutation = useMutation({
+    mutationFn: ({ templateId, payload }: { templateId: string; payload: any }) =>
+      checklistAssignmentsApi.update(templateId, payload),
+    onSuccess: () => {
+      refreshChecklistAssignments();
+      setChecklistModalOpen(false);
+    },
+    onError: (err: any) => setFormError(err.message || 'Failed to update checklist assignment')
+  });
+
+  const deleteChecklistMutation = useMutation({
+    mutationFn: (templateId: string) => checklistAssignmentsApi.delete(templateId),
+    onSuccess: () => refreshChecklistAssignments(),
+    onError: (err: any) => alert(err.message || 'Failed to delete checklist assignment')
+  });
+
+  const openCreateChecklistModal = (defaultTrackId = '', defaultDayId = '') => {
+    setFormError('');
+    setEditingChecklistId(null);
+    setChecklistTrackId(defaultTrackId);
+    setChecklistDayId(defaultDayId);
+    setChecklistCategory('LinkedIn Profile');
+    setCustomChecklistCategory('');
+    setChecklistTitle('');
+    setChecklistDesc('');
+    setChecklistSteps(['']);
+    setChecklistPoints(10);
+    setChecklistMinutes(30);
+    setChecklistDifficulty('medium');
+    setChecklistRequireApproval(false);
+    setChecklistOrder(checklistAssignments.length + 1);
+    setChecklistModalOpen(true);
+  };
+
+  const openEditChecklistModal = (item: ChecklistAssignmentItem) => {
+    setFormError('');
+    setEditingChecklistId(item.id);
+    setChecklistTrackId(item.track_id || '');
+    setChecklistDayId(item.day_id || '');
+    setChecklistCategory(item.category || 'LinkedIn Profile');
+    setCustomChecklistCategory('');
+    setChecklistTitle(item.title);
+    setChecklistDesc(item.description || '');
+    setChecklistSteps(item.instructions.length > 0 ? [...item.instructions] : ['']);
+    setChecklistPoints(item.points_reward);
+    setChecklistMinutes(item.estimated_minutes);
+    setChecklistDifficulty(item.difficulty || 'medium');
+    setChecklistRequireApproval(Boolean(item.require_approval));
+    setChecklistOrder(item.display_order);
+    setChecklistModalOpen(true);
+  };
 
   const refreshProgram = () => {
     queryClient.invalidateQueries({ queryKey: ['program', id] });
@@ -122,9 +238,33 @@ export function ProgramDetailPage() {
   });
 
   const addDayMutation = useMutation({
-    mutationFn: (data: any) => programsApi.addDay(selectedTrackId, data),
+    mutationFn: async (data: any) => {
+      const createdDay = await programsApi.addDay(selectedTrackId, data);
+      if (createdDay?.id && dayDraftChecklists.length > 0) {
+        for (let idx = 0; idx < dayDraftChecklists.length; idx++) {
+          const chk = dayDraftChecklists[idx];
+          const cleanedSteps = chk.steps.map((s) => s.trim()).filter(Boolean);
+          const resolvedCategory =
+            chk.category === '__custom__' ? chk.customCategory.trim() : chk.category.trim();
+          if (chk.title.trim() && resolvedCategory && cleanedSteps.length > 0) {
+            await checklistAssignmentsApi.create(id, {
+              track_id: selectedTrackId,
+              day_id: createdDay.id,
+              category: resolvedCategory,
+              title: chk.title.trim(),
+              instructions: cleanedSteps,
+              points_reward: Number(chk.points_reward) || 0,
+              require_approval: chk.require_approval,
+              display_order: checklistAssignments.length + idx + 1,
+            });
+          }
+        }
+      }
+      return createdDay;
+    },
     onSuccess: () => {
       refreshProgram();
+      refreshChecklistAssignments();
       setDayModalOpen(false);
       resetDayForm();
     },
@@ -188,10 +328,15 @@ export function ProgramDetailPage() {
     setAssignmentUrl('');
     setUnlockDelayHours(24);
     setUnlockMode('both');
-    setRequireDrive(true);
+    setRequireDrive(false);
+    setEnableSummary(false);
+    setEnableVideo(false);
+    setEnableQuiz(false);
+    setEnableAssignment(false);
     setDayApproval(false);
     setDayTaskRequired(false);
     setDayPublished(true);
+    setDayDraftChecklists([]);
     setFormError('');
   };
 
@@ -445,6 +590,17 @@ export function ProgramDetailPage() {
                     <ClipboardCheck size={16} className="text-[#64748b]" />
                     <span>Add Assignment</span>
                   </button>
+
+                  <button
+                    onClick={() => {
+                      setAddContentDropdownOpen(false);
+                      openCreateChecklistModal(firstTrackId);
+                    }}
+                    className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-[#eff6ff] text-left transition border-t border-[#f1f5f9]"
+                  >
+                    <CheckSquare size={16} className="text-[#0047ba]" />
+                    <span className="font-semibold text-[#0f172a]">Add Checklist</span>
+                  </button>
                 </div>
               )}
             </div>
@@ -582,6 +738,16 @@ export function ProgramDetailPage() {
                               + Add Content
                             </button>
 
+                            {/* + Checklist for this day */}
+                            <button
+                              type="button"
+                              onClick={() => openCreateChecklistModal(track.id, day.id)}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#0047ba] hover:bg-[#eff6ff] bg-white px-2.5 py-1 rounded-md border border-[#bfdbfe] transition"
+                              title={`Add Checklist Assignment to Day ${day.day_number}`}
+                            >
+                              <CheckSquare size={12} /> + Checklist
+                            </button>
+
                             {/* (✓) Published ∨ status pill & menu */}
                             <div className="relative">
                               <button
@@ -678,10 +844,32 @@ export function ProgramDetailPage() {
                           </div>
                         </div>
 
-                        {/* EXPANDED CONTENT: STRICTLY THE 4 ITEMS */}
-                        {isExpanded && (
+                        {/* EXPANDED CONTENT: ONLY SELECTED / CONFIGURED ITEMS */}
+                        {isExpanded && (() => {
+                          const hasSummary = Boolean(day.summary_url || day.summaryUrl || day.summary_main || day.summary_english || day.summary_telugu);
+                          const hasVideo = Boolean(day.video_url || day.summary_video_url || day.videoUrl);
+                          const hasQuiz = Boolean(day.quiz_url || day.quizUrl);
+                          const hasAssignment = Boolean(day.assignment_url || day.assignmentUrl || day.require_google_drive_submission);
+                          const dayChecklists = checklistAssignments.filter((c) => c.day_id === day.id);
+                          const hasAnyItem = hasSummary || hasVideo || hasQuiz || hasAssignment || dayChecklists.length > 0;
+
+                          return (
                           <div className="divide-y divide-[#f1f5f9] bg-[#ffffff] pl-6 pr-6">
+                            {!hasAnyItem && (
+                              <div className="py-4 pl-6 text-xs text-[#64748b] flex items-center justify-between">
+                                <span>No content selected for this day yet.</span>
+                                <button
+                                  type="button"
+                                  onClick={() => openCreateChecklistModal(track.id, day.id)}
+                                  className="text-xs font-semibold text-[#0047ba] hover:underline"
+                                >
+                                  + Add Checklist
+                                </button>
+                              </div>
+                            )}
+
                             {/* 1. 01.Summary */}
+                            {hasSummary && (
                             <div
                               onClick={() => openSummaryModal(day)}
                               className="flex items-center justify-between py-3.5 pl-6 hover:bg-[#f8fafc] cursor-pointer rounded-lg transition group"
@@ -744,8 +932,10 @@ export function ProgramDetailPage() {
                                 )}
                               </div>
                             </div>
+                            )}
 
                             {/* 2. 02.Main Class Video */}
+                            {hasVideo && (
                             <div
                               onClick={() => openVideoModal(day)}
                               className="flex items-center justify-between py-3.5 pl-6 hover:bg-[#f8fafc] cursor-pointer rounded-lg transition group"
@@ -808,8 +998,10 @@ export function ProgramDetailPage() {
                                 )}
                               </div>
                             </div>
+                            )}
 
                             {/* 3. 03.Quiz (i) */}
+                            {hasQuiz && (
                             <div
                               onClick={() => openQuizModal(day)}
                               className="flex items-center justify-between py-3.5 pl-6 hover:bg-[#f8fafc] cursor-pointer rounded-lg transition group"
@@ -873,8 +1065,10 @@ export function ProgramDetailPage() {
                                 )}
                               </div>
                             </div>
+                            )}
 
                             {/* 4. 04.Assignment (i) */}
+                            {hasAssignment && (
                             <div
                               onClick={() => openAssignmentModal(day)}
                               className="flex items-center justify-between py-3.5 pl-6 hover:bg-[#f8fafc] cursor-pointer rounded-lg transition group"
@@ -938,8 +1132,54 @@ export function ProgramDetailPage() {
                                 )}
                               </div>
                             </div>
+                            )}
+
+                            {/* 5. Day Checklists */}
+                            {dayChecklists.map((chk) => (
+                              <div
+                                key={chk.id}
+                                onClick={() => openEditChecklistModal(chk)}
+                                className="flex items-center justify-between py-3.5 pl-6 hover:bg-[#f8fafc] cursor-pointer rounded-lg transition group"
+                              >
+                                <div className="flex items-center gap-2.5 flex-wrap">
+                                  <CheckSquare size={16} className="text-[#0047ba] shrink-0" />
+                                  <span className="text-xs font-semibold text-[#1e293b] group-hover:text-[#0047ba] transition">
+                                    {chk.title}
+                                  </span>
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[#eff6ff] text-[#0047ba] border border-[#bfdbfe]">
+                                    {chk.category}
+                                  </span>
+                                  <span className="text-[10px] font-semibold text-[#64748b]">
+                                    {chk.instructions.length} steps · {chk.points_reward} pts · {chk.require_approval ? 'Teacher Approval' : 'Auto Unlock'}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                                  <button
+                                    type="button"
+                                    onClick={() => openEditChecklistModal(chk)}
+                                    className="p-1 text-slate-400 hover:text-[#0047ba] hover:bg-[#eff6ff] rounded transition"
+                                    title="Edit Checklist"
+                                  >
+                                    <Edit size={14} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (confirm(`Delete checklist "${chk.title}"?`)) {
+                                        deleteChecklistMutation.mutate(chk.id);
+                                      }
+                                    }}
+                                    className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition"
+                                    title="Delete Checklist"
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
                           </div>
-                        )}
+                          );
+                        })()}
                       </div>
                     );
                   })
@@ -963,6 +1203,65 @@ export function ProgramDetailPage() {
           </div>
         )}
       </div>
+
+      {/* PENDING CHECKLIST TEACHER APPROVALS (only shown when submissions await review) */}
+      {pendingChecklistSubmissions.length > 0 && (
+        <div className="panel p-5 bg-amber-50/70 border border-amber-200 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+              <Clock size={14} className="text-amber-600" />
+              Pending Checklist Teacher Approval ({pendingChecklistSubmissions.length})
+            </h4>
+            <span className="text-[11px] text-amber-700">
+              Approving completes the checklist, awards points, and unlocks the next day.
+            </span>
+          </div>
+          <div className="space-y-2">
+            {pendingChecklistSubmissions.map((sub) => (
+              <div
+                key={sub.submission_id}
+                className="flex flex-wrap items-center justify-between gap-3 bg-white border border-amber-200 rounded-lg p-3 text-xs"
+              >
+                <div>
+                  <div className="font-bold text-[#0f172a]">
+                    {sub.student_name} <span className="font-normal text-[#64748b]">({sub.student_email})</span>
+                  </div>
+                  <div className="text-[11px] text-[#475569] mt-0.5">
+                    {sub.day_number ? `Day ${sub.day_number}: ` : ''}{sub.template_title} · <span className="font-semibold">{sub.category}</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={reviewChecklistMutation.isPending}
+                    onClick={() =>
+                      reviewChecklistMutation.mutate({ submissionId: sub.submission_id, action: 'approve' })
+                    }
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs transition"
+                  >
+                    Approve & Unlock
+                  </button>
+                  <button
+                    type="button"
+                    disabled={reviewChecklistMutation.isPending}
+                    onClick={() => {
+                      const reason = prompt('Optional rejection feedback for student:') || undefined;
+                      reviewChecklistMutation.mutate({
+                        submissionId: sub.submission_id,
+                        action: 'reject',
+                        comments: reason,
+                      });
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold text-xs transition"
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* ============================================================== */}
       {/* MODALS FOR EDITING THE 4 DAY ITEMS (MATCHING IMAGE 1)          */}
@@ -1626,14 +1925,14 @@ export function ProgramDetailPage() {
                 title: dayTitle.trim(),
                 day_number: dayNumber || 1,
                 description: dayDesc.trim() || undefined,
-                summary_url: normalizeUrl(summaryUrl) || undefined,
-                summary_main: summaryMain.trim() || undefined,
-                summary_english: summaryEnglish.trim() || undefined,
-                summary_telugu: summaryTelugu.trim() || undefined,
-                video_url: normalizeUrl(dayVideo) || undefined,
-                summary_video_url: normalizeUrl(dayVideo) || undefined,
-                quiz_url: normalizeUrl(quizUrl) || undefined,
-                assignment_url: normalizeUrl(assignmentUrl) || undefined,
+                summary_url: enableSummary ? (normalizeUrl(summaryUrl) || undefined) : undefined,
+                summary_main: enableSummary ? (summaryMain.trim() || undefined) : undefined,
+                summary_english: enableSummary ? (summaryEnglish.trim() || undefined) : undefined,
+                summary_telugu: enableSummary ? (summaryTelugu.trim() || undefined) : undefined,
+                video_url: enableVideo ? (normalizeUrl(dayVideo) || undefined) : undefined,
+                summary_video_url: enableVideo ? (normalizeUrl(dayVideo) || undefined) : undefined,
+                quiz_url: enableQuiz ? (normalizeUrl(quizUrl) || undefined) : undefined,
+                assignment_url: enableAssignment ? (normalizeUrl(assignmentUrl) || undefined) : undefined,
                 require_google_drive_submission: requireDrive,
                 base_reward_points: dayPoints || 20,
                 published: true
@@ -1684,10 +1983,23 @@ export function ProgramDetailPage() {
             </div>
 
             {/* SECTION 1: SUMMARY LINK */}
-            <div className="p-3 bg-[#f8fafc] rounded-xl border border-[#e2e8f0] space-y-1.5">
-              <label className="font-bold text-[#1e293b] flex items-center gap-1.5 text-xs">
-                <Video size={13} className="text-[#3b82f6]" /> 01. Summary Link / Documentation URL
-              </label>
+            <div className="p-3 bg-[#f8fafc] rounded-xl border border-[#e2e8f0] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="font-bold text-[#1e293b] flex items-center gap-1.5 text-xs">
+                  <Video size={13} className="text-[#3b82f6]" /> 01. Summary Link / Documentation URL
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-semibold text-[#475569]">
+                  <input
+                    type="checkbox"
+                    checked={enableSummary}
+                    onChange={(e) => setEnableSummary(e.target.checked)}
+                    className="rounded text-[#0047ba]"
+                  />
+                  <span>Include</span>
+                </label>
+              </div>
+              {enableSummary && (
+              <>
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -1707,16 +2019,31 @@ export function ProgramDetailPage() {
                   </a>
                 )}
               </div>
-              <span className="text-[10px] text-[#64748b]">
+              <span className="text-[10px] text-[#64748b] block">
                 Students click 01.Summary to open this document or notes link.
               </span>
+              </>
+              )}
             </div>
 
             {/* SECTION 2: MAIN CLASS VIDEO */}
-            <div className="p-3 bg-[#f8fafc] rounded-xl border border-[#e2e8f0] space-y-1.5">
-              <label className="font-bold text-[#1e293b] flex items-center gap-1.5 text-xs">
-                <Video size={13} className="text-[#10b981]" /> 02. Main Class Video Link / Embed URL
-              </label>
+            <div className="p-3 bg-[#f8fafc] rounded-xl border border-[#e2e8f0] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="font-bold text-[#1e293b] flex items-center gap-1.5 text-xs">
+                  <Video size={13} className="text-[#10b981]" /> 02. Main Class Video Link / Embed URL
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-semibold text-[#475569]">
+                  <input
+                    type="checkbox"
+                    checked={enableVideo}
+                    onChange={(e) => setEnableVideo(e.target.checked)}
+                    className="rounded text-[#0047ba]"
+                  />
+                  <span>Include</span>
+                </label>
+              </div>
+              {enableVideo && (
+              <>
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -1736,16 +2063,31 @@ export function ProgramDetailPage() {
                   </a>
                 )}
               </div>
-              <span className="text-[10px] text-[#64748b]">
+              <span className="text-[10px] text-[#64748b] block">
                 The main recorded lecture or class session for students to watch.
               </span>
+              </>
+              )}
             </div>
 
             {/* SECTION 3: QUIZ */}
-            <div className="p-3 bg-[#f8fafc] rounded-xl border border-[#e2e8f0] space-y-1.5">
-              <label className="font-bold text-[#1e293b] flex items-center gap-1.5 text-xs">
-                <ListOrdered size={13} className="text-[#8b5cf6]" /> 03. Quiz Link / Google Form URL
-              </label>
+            <div className="p-3 bg-[#f8fafc] rounded-xl border border-[#e2e8f0] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="font-bold text-[#1e293b] flex items-center gap-1.5 text-xs">
+                  <ListOrdered size={13} className="text-[#8b5cf6]" /> 03. Quiz Link / Google Form URL
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-semibold text-[#475569]">
+                  <input
+                    type="checkbox"
+                    checked={enableQuiz}
+                    onChange={(e) => setEnableQuiz(e.target.checked)}
+                    className="rounded text-[#0047ba]"
+                  />
+                  <span>Include</span>
+                </label>
+              </div>
+              {enableQuiz && (
+              <>
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -1765,16 +2107,31 @@ export function ProgramDetailPage() {
                   </a>
                 )}
               </div>
-              <span className="text-[10px] text-[#64748b]">
+              <span className="text-[10px] text-[#64748b] block">
                 Students click 03.Quiz to take the day's concept evaluation.
               </span>
+              </>
+              )}
             </div>
 
             {/* SECTION 4: ASSIGNMENT */}
-            <div className="p-3 bg-[#f8fafc] rounded-xl border border-[#e2e8f0] space-y-1.5">
-              <label className="font-bold text-[#1e293b] flex items-center gap-1.5 text-xs">
-                <ClipboardCheck size={13} className="text-[#f59e0b]" /> 04. Assignment Brief Link / Google Doc URL
-              </label>
+            <div className="p-3 bg-[#f8fafc] rounded-xl border border-[#e2e8f0] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="font-bold text-[#1e293b] flex items-center gap-1.5 text-xs">
+                  <ClipboardCheck size={13} className="text-[#f59e0b]" /> 04. Assignment Brief Link / Google Doc URL
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-semibold text-[#475569]">
+                  <input
+                    type="checkbox"
+                    checked={enableAssignment}
+                    onChange={(e) => setEnableAssignment(e.target.checked)}
+                    className="rounded text-[#0047ba]"
+                  />
+                  <span>Include</span>
+                </label>
+              </div>
+              {enableAssignment && (
+              <>
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -1794,9 +2151,11 @@ export function ProgramDetailPage() {
                   </a>
                 )}
               </div>
-              <span className="text-[10px] text-[#64748b]">
+              <span className="text-[10px] text-[#64748b] block">
                 The instructions, problem statements, and requirements for the daily task.
               </span>
+              </>
+              )}
             </div>
 
             {/* SECTION 5: GOOGLE DRIVE REQUIREMENT */}
@@ -1814,6 +2173,193 @@ export function ProgramDetailPage() {
                 />
                 <span>Required</span>
               </label>
+            </div>
+
+            {/* SECTION 6: DAY CHECKLIST ASSIGNMENTS */}
+            <div className="p-3 bg-[#f8fafc] rounded-xl border border-[#e2e8f0] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="font-bold text-[#1e293b] flex items-center gap-1.5 text-xs">
+                    <CheckSquare size={14} className="text-[#0047ba]" /> 06. Checklist Assignments (Optional)
+                  </span>
+                  <span className="text-[10px] text-[#64748b] block mt-0.5">
+                    Add as many step-by-step checklists as you want for this day. Choose Auto or Teacher Approval to unlock the next day.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDayDraftChecklists((prev) => [
+                      ...prev,
+                      {
+                        title: '',
+                        category: 'LinkedIn Profile',
+                        customCategory: '',
+                        points_reward: 10,
+                        require_approval: false,
+                        steps: [''],
+                      },
+                    ])
+                  }
+                  className="btn btn-soft text-[11px] px-2.5 py-1 flex items-center gap-1 text-[#0047ba] border-[#bfdbfe] bg-white shrink-0"
+                >
+                  <Plus size={12} /> Add Checklist
+                </button>
+              </div>
+
+              {dayDraftChecklists.map((chk, cIdx) => (
+                <div key={cIdx} className="p-3 rounded-lg bg-white border border-[#cbd5e1] space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold text-[#0f172a]">Checklist #{cIdx + 1}</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDayDraftChecklists((prev) => prev.filter((_, i) => i !== cIdx))
+                      }
+                      className="text-[11px] text-rose-600 hover:underline flex items-center gap-1"
+                    >
+                      <Trash2 size={12} /> Remove
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      placeholder="Checklist title (e.g. 03.Write a Compelling Headline)"
+                      value={chk.title}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDayDraftChecklists((prev) =>
+                          prev.map((item, i) => (i === cIdx ? { ...item, title: val } : item))
+                        );
+                      }}
+                      className="field text-xs"
+                    />
+                    <select
+                      value={chk.category}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDayDraftChecklists((prev) =>
+                          prev.map((item, i) => (i === cIdx ? { ...item, category: val } : item))
+                        );
+                      }}
+                      className="field text-xs"
+                    >
+                      <option value="Resume Profile">Resume Profile</option>
+                      <option value="LinkedIn Profile">LinkedIn Profile</option>
+                      <option value="GitHub Profile">GitHub Profile</option>
+                      <option value="Digital Portfolio">Digital Portfolio</option>
+                      <option value="__custom__">+ Add Custom Category...</option>
+                    </select>
+                  </div>
+
+                  {chk.category === '__custom__' && (
+                    <input
+                      type="text"
+                      placeholder="Enter custom category name..."
+                      value={chk.customCategory}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDayDraftChecklists((prev) =>
+                          prev.map((item, i) => (i === cIdx ? { ...item, customCategory: val } : item))
+                        );
+                      }}
+                      className="field text-xs"
+                    />
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2 items-center">
+                    <div>
+                      <label className="text-[10px] font-semibold text-[#475569] block mb-0.5">Points</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={chk.points_reward}
+                        onChange={(e) => {
+                          const val = Number(e.target.value);
+                          setDayDraftChecklists((prev) =>
+                            prev.map((item, i) => (i === cIdx ? { ...item, points_reward: val } : item))
+                          );
+                        }}
+                        className="field text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] font-semibold text-[#475569] block mb-0.5">Approval Mode</label>
+                      <select
+                        value={chk.require_approval ? 'teacher' : 'auto'}
+                        onChange={(e) => {
+                          const req = e.target.value === 'teacher';
+                          setDayDraftChecklists((prev) =>
+                            prev.map((item, i) => (i === cIdx ? { ...item, require_approval: req } : item))
+                          );
+                        }}
+                        className="field text-xs"
+                      >
+                        <option value="auto">Auto (Instant Verify & Unlock Next Day)</option>
+                        <option value="teacher">Teacher Approval Required</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-semibold text-[#475569]">Steps</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDayDraftChecklists((prev) =>
+                            prev.map((item, i) =>
+                              i === cIdx ? { ...item, steps: [...item.steps, ''] } : item
+                            )
+                          )
+                        }
+                        className="text-[11px] font-semibold text-[#0047ba] hover:underline flex items-center gap-0.5"
+                      >
+                        <Plus size={11} /> Add Step
+                      </button>
+                    </div>
+                    {chk.steps.map((st, sIdx) => (
+                      <div key={sIdx} className="flex items-center gap-1.5">
+                        <span className="text-[10px] text-[#64748b] w-4 text-right">{sIdx + 1}.</span>
+                        <input
+                          type="text"
+                          placeholder={`Step ${sIdx + 1}...`}
+                          value={st}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDayDraftChecklists((prev) =>
+                              prev.map((item, i) =>
+                                i === cIdx
+                                  ? { ...item, steps: item.steps.map((s, j) => (j === sIdx ? val : s)) }
+                                  : item
+                              )
+                            );
+                          }}
+                          className="field text-xs flex-1"
+                        />
+                        {chk.steps.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDayDraftChecklists((prev) =>
+                                prev.map((item, i) =>
+                                  i === cIdx
+                                    ? { ...item, steps: item.steps.filter((_, j) => j !== sIdx) }
+                                    : item
+                                )
+                              )
+                            }
+                            className="p-1 text-slate-400 hover:text-rose-600"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
             </div>
 
             <div className="mt-5 flex justify-end gap-2 pt-2 border-t border-[#edf0ea]">
@@ -2016,6 +2562,319 @@ export function ProgramDetailPage() {
               </button>
               <button type="submit" disabled={updateDayMutation.isPending} className="btn btn-primary text-xs font-bold">
                 {updateDayMutation.isPending ? 'Saving…' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* ADD / EDIT CHECKLIST ASSIGNMENT MODAL */}
+      {checklistModalOpen && (
+        <Modal
+          title={editingChecklistId ? 'Edit Checklist Assignment' : 'Add Checklist Assignment'}
+          onClose={() => setChecklistModalOpen(false)}
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setFormError('');
+              const cleanedSteps = checklistSteps.map((s) => s.trim()).filter(Boolean);
+              if (cleanedSteps.length === 0) {
+                setFormError('Please add at least one checklist step.');
+                return;
+              }
+              const resolvedCategory =
+                checklistCategory === '__custom__'
+                  ? customChecklistCategory.trim()
+                  : checklistCategory.trim();
+              if (!resolvedCategory) {
+                setFormError('Please enter a category name.');
+                return;
+              }
+              const payload = {
+                track_id: checklistTrackId || null,
+                day_id: checklistDayId || null,
+                category: resolvedCategory,
+                title: checklistTitle.trim(),
+                description: checklistDesc.trim() || null,
+                instructions: cleanedSteps,
+                points_reward: Number(checklistPoints) || 0,
+                estimated_minutes: Math.max(1, Number(checklistMinutes) || 30),
+                difficulty: checklistDifficulty,
+                require_approval: checklistRequireApproval,
+                display_order: checklistOrder,
+              };
+              if (editingChecklistId) {
+                updateChecklistMutation.mutate({ templateId: editingChecklistId, payload });
+              } else {
+                createChecklistMutation.mutate(payload);
+              }
+            }}
+            className="space-y-4 text-xs max-h-[75vh] overflow-y-auto pr-1"
+          >
+            {formError && (
+              <div className="rounded-lg bg-[#faecea] p-2.5 text-xs font-medium text-[#b8483d] border border-[#f5c4be]">
+                {formError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold text-[#334155]">Category</label>
+                <select
+                  value={checklistCategory}
+                  onChange={(e) => setChecklistCategory(e.target.value)}
+                  className="field text-xs"
+                >
+                  <option value="Resume Profile">Resume Profile</option>
+                  <option value="LinkedIn Profile">LinkedIn Profile</option>
+                  <option value="GitHub Profile">GitHub Profile</option>
+                  <option value="Digital Portfolio">Digital Portfolio</option>
+                  {Array.from(
+                    new Set(
+                      checklistAssignments
+                        .map((c) => c.category)
+                        .filter(
+                          (cat) =>
+                            cat &&
+                            ![
+                              'Resume Profile',
+                              'LinkedIn Profile',
+                              'GitHub Profile',
+                              'Digital Portfolio',
+                            ].includes(cat)
+                        )
+                    )
+                  ).map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ Add Custom Category...</option>
+                </select>
+                {checklistCategory === '__custom__' && (
+                  <input
+                    type="text"
+                    required
+                    value={customChecklistCategory}
+                    onChange={(e) => setCustomChecklistCategory(e.target.value)}
+                    placeholder="Enter custom category name..."
+                    className="field text-xs mt-2"
+                    autoFocus
+                  />
+                )}
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[#334155]">Module (Optional)</label>
+                <select
+                  value={checklistTrackId}
+                  onChange={(e) => {
+                    setChecklistTrackId(e.target.value);
+                    setChecklistDayId('');
+                  }}
+                  className="field text-xs"
+                >
+                  <option value="">All / General Program</option>
+                  {(program.tracks || []).map((t: any) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Day-by-Day & Teacher Approval Mode */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold text-[#334155]">Assign to Day (Day-by-Day Unlock)</label>
+                <select
+                  value={checklistDayId}
+                  onChange={(e) => setChecklistDayId(e.target.value)}
+                  className="field text-xs"
+                >
+                  <option value="">Program-wide (No day lock)</option>
+                  {(program.tracks || [])
+                    .filter((t: any) => !checklistTrackId || t.id === checklistTrackId)
+                    .flatMap((t: any) =>
+                      (t.days || []).map((d: any) => (
+                        <option key={d.id} value={d.id}>
+                          {t.name} — Day {d.day_number}: {d.title}
+                        </option>
+                      ))
+                    )}
+                </select>
+                <span className="text-[10px] text-[#64748b] mt-1 block">
+                  When linked to Day 1, completing this checklist unlocks Day 2.
+                </span>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-semibold text-[#334155]">Approval Mode</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setChecklistRequireApproval(false)}
+                    className={`p-2 rounded-lg border text-left transition ${
+                      !checklistRequireApproval
+                        ? 'border-[#0047ba] bg-[#eff6ff] text-[#0047ba] font-semibold'
+                        : 'border-[#e2e8f0] bg-white text-[#475569]'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">Auto</div>
+                    <div className="text-[10px] opacity-80">Instant verify & unlock</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setChecklistRequireApproval(true)}
+                    className={`p-2 rounded-lg border text-left transition ${
+                      checklistRequireApproval
+                        ? 'border-amber-500 bg-amber-50 text-amber-900 font-semibold'
+                        : 'border-[#e2e8f0] bg-white text-[#475569]'
+                    }`}
+                  >
+                    <div className="text-xs font-bold">Teacher Approval</div>
+                    <div className="text-[10px] opacity-80">Teacher reviews first</div>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block font-semibold text-[#334155]">Assignment Title</label>
+              <input
+                type="text"
+                required
+                value={checklistTitle}
+                onChange={(e) => setChecklistTitle(e.target.value)}
+                placeholder="e.g. 03.Write a Compelling Headline"
+                className="field text-xs"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block font-semibold text-[#334155]">Description</label>
+              <textarea
+                rows={2}
+                value={checklistDesc}
+                onChange={(e) => setChecklistDesc(e.target.value)}
+                placeholder="Brief instructions or example for students..."
+                className="field text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold text-[#334155]">Points</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={checklistPoints}
+                  onChange={(e) => setChecklistPoints(Number(e.target.value))}
+                  className="field text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[#334155]">Est. Minutes</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={checklistMinutes}
+                  onChange={(e) => setChecklistMinutes(Number(e.target.value))}
+                  className="field text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[#334155]">Difficulty</label>
+                <select
+                  value={checklistDifficulty}
+                  onChange={(e) => setChecklistDifficulty(e.target.value)}
+                  className="field text-xs"
+                >
+                  <option value="easy">easy</option>
+                  <option value="medium">medium</option>
+                  <option value="hard">hard</option>
+                </select>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-[#334155]">Order</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={checklistOrder ?? ''}
+                  onChange={(e) => setChecklistOrder(e.target.value ? Number(e.target.value) : undefined)}
+                  className="field text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="font-semibold text-[#334155]">
+                  Checklist Steps ({checklistSteps.filter((s) => s.trim()).length})
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setChecklistSteps((prev) => [...prev, ''])}
+                  className="text-xs font-semibold text-[#0047ba] hover:underline flex items-center gap-1"
+                >
+                  <Plus size={13} /> Add Step
+                </button>
+              </div>
+              <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                {checklistSteps.map((step, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <span className="text-[11px] font-bold text-[#64748b] w-5 text-right shrink-0">
+                      {idx + 1}.
+                    </span>
+                    <input
+                      type="text"
+                      value={step}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setChecklistSteps((prev) => prev.map((s, i) => (i === idx ? val : s)));
+                      }}
+                      placeholder={`Checklist step ${idx + 1}...`}
+                      className="field text-xs flex-1"
+                    />
+                    {checklistSteps.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setChecklistSteps((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded transition"
+                        title="Remove step"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              <p className="text-[10px] text-[#64748b]">
+                Students will see these as bulleted instructions, then tick each checkbox inside the Submit Assignment dialog.
+              </p>
+            </div>
+
+            <div className="mt-5 flex justify-end gap-2 pt-2 border-t border-[#edf0ea]">
+              <button
+                type="button"
+                className="btn btn-soft text-xs"
+                onClick={() => setChecklistModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={createChecklistMutation.isPending || updateChecklistMutation.isPending}
+                className="btn btn-primary text-xs font-bold"
+              >
+                {createChecklistMutation.isPending || updateChecklistMutation.isPending
+                  ? 'Saving…'
+                  : editingChecklistId
+                  ? 'Save Checklist'
+                  : 'Create Checklist'}
               </button>
             </div>
           </form>

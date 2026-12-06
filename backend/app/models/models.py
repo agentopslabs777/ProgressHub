@@ -616,4 +616,154 @@ class SystemSetting(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
 
+class ChecklistAssignmentTemplate(Base):
+    __tablename__ = "checklist_assignment_templates"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    program_id = Column(String(36), ForeignKey("programs.id", ondelete="CASCADE"), nullable=False, index=True)
+    track_id = Column(String(36), ForeignKey("learning_tracks.id", ondelete="SET NULL"), nullable=True)
+    day_id = Column(String(36), ForeignKey("learning_days.id", ondelete="SET NULL"), nullable=True, index=True)
+    category = Column(String(100), default="LinkedIn Profile", nullable=False)  # Resume Profile, LinkedIn Profile, GitHub Profile, Digital Portfolio
+    title = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    instructions = Column(Text, nullable=False)  # JSON-encoded list of checklist step strings
+    points_reward = Column(Float, default=10.0, nullable=False)
+    estimated_minutes = Column(Integer, default=30, nullable=False)
+    difficulty = Column(String(50), default="medium", nullable=False)
+    require_approval = Column(Boolean, default=False, nullable=False)  # False = Auto verify & unlock; True = Teacher approval required
+    display_order = Column(Integer, default=1, nullable=False)
+    active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    program = relationship("Program")
+    track = relationship("LearningTrack")
+    day = relationship("LearningDay")
+    submissions = relationship("ChecklistAssignmentSubmission", back_populates="template", cascade="all, delete-orphan")
+
+
+class ChecklistAssignmentSubmission(Base):
+    __tablename__ = "checklist_assignment_submissions"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    template_id = Column(String(36), ForeignKey("checklist_assignment_templates.id", ondelete="CASCADE"), nullable=False, index=True)
+    enrollment_id = Column(String(36), ForeignKey("enrollments.id", ondelete="CASCADE"), nullable=False, index=True)
+    student_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(String(50), default="assigned", nullable=False)  # 'assigned', 'started', 'submitted', 'verified', 'rejected'
+    evidence_type = Column(String(50), nullable=True)
+    evidence_data = Column(Text, nullable=True)  # JSON: { evidence_type: 'checklist', completed_steps: [...], submitted_at: ... }
+    points_earned = Column(Float, default=0.0, nullable=False)
+    reward_awarded = Column(Boolean, default=False, nullable=False)
+    started_at = Column(DateTime, nullable=True)
+    submitted_at = Column(DateTime, nullable=True)
+    verified_at = Column(DateTime, nullable=True)
+    reviewer_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    review_comments = Column(Text, nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("enrollment_id", "template_id", name="uq_enrollment_checklist_assignment"),
+    )
+
+    template = relationship("ChecklistAssignmentTemplate", back_populates="submissions")
+    enrollment = relationship("Enrollment")
+    student = relationship("User", foreign_keys=[student_id])
+    reviewer = relationship("User", foreign_keys=[reviewer_id])
+
+
+class InterviewToolkit(Base):
+    __tablename__ = "interview_toolkits"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    title = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    status = Column(String(50), default="published", nullable=False)  # 'published', 'draft'
+    created_by_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+    days = relationship(
+        "InterviewToolkitDay",
+        back_populates="toolkit",
+        cascade="all, delete-orphan",
+        order_by="InterviewToolkitDay.day_number",
+    )
+
+
+class InterviewToolkitDay(Base):
+    __tablename__ = "interview_toolkit_days"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    toolkit_id = Column(String(36), ForeignKey("interview_toolkits.id", ondelete="CASCADE"), nullable=False, index=True)
+    day_number = Column(Integer, nullable=False)
+    title = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    published = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    toolkit = relationship("InterviewToolkit", back_populates="days")
+    items = relationship(
+        "InterviewToolkitItem",
+        back_populates="day",
+        cascade="all, delete-orphan",
+        order_by="InterviewToolkitItem.display_order",
+    )
+    completions = relationship(
+        "InterviewToolkitDayCompletion",
+        back_populates="day",
+        cascade="all, delete-orphan",
+    )
+
+
+class InterviewToolkitItem(Base):
+    __tablename__ = "interview_toolkit_items"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    day_id = Column(String(36), ForeignKey("interview_toolkit_days.id", ondelete="CASCADE"), nullable=False, index=True)
+    item_type = Column(String(50), default="custom", nullable=False)  # 'concept_explorer', 'knowledge_check', 'quick_revision', 'custom'
+    title = Column(String(255), nullable=False)
+    url = Column(String(500), nullable=True)
+    notes = Column(Text, nullable=True)
+    display_order = Column(Integer, default=1, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    day = relationship("InterviewToolkitDay", back_populates="items")
+
+
+class InterviewToolkitDayCompletion(Base):
+    __tablename__ = "interview_toolkit_day_completions"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    day_id = Column(String(36), ForeignKey("interview_toolkit_days.id", ondelete="CASCADE"), nullable=False, index=True)
+    student_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    completed_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("day_id", "student_id", name="uq_toolkit_day_student"),
+    )
+
+    day = relationship("InterviewToolkitDay", back_populates="completions")
+    student = relationship("User")
+
+
+class InterviewToolkitAssignment(Base):
+    __tablename__ = "interview_toolkit_assignments"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    toolkit_id = Column(String(36), ForeignKey("interview_toolkits.id", ondelete="CASCADE"), nullable=False, index=True)
+    student_id = Column(String(36), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    assigned_by_id = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    assigned_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("toolkit_id", "student_id", name="uq_toolkit_student_assignment"),
+    )
+
+    toolkit = relationship("InterviewToolkit")
+    student = relationship("User", foreign_keys=[student_id])
+    assigned_by = relationship("User", foreign_keys=[assigned_by_id])
+
+
 

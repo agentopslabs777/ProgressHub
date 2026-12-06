@@ -34,6 +34,9 @@ import { ReferralPage } from '@/pages/student/ReferralPage';
 import { RewardWalletPage } from '@/pages/student/RewardWalletPage';
 import { ExploreProgramsPage } from '@/pages/student/ExploreProgramsPage';
 import { PaymentHistoryPage } from '@/pages/student/PaymentHistoryPage';
+import { ProfileAssignmentsPage } from '@/pages/student/ProfileAssignmentsPage';
+import { InterviewToolkitsPage } from '@/pages/student/InterviewToolkitsPage';
+import { InterviewToolkitDetailPage } from '@/pages/common/InterviewToolkitDetailPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -170,6 +173,15 @@ export function App() {
         </Route>
         <Route path="/my-programs/:id">
           <AuthGuard roles={['student', 'employee', 'admin']}>{() => <StudentProgramView />}</AuthGuard>
+        </Route>
+        <Route path="/profile-assignments">
+          <AuthGuard roles={['student']}>{() => <ProfileAssignmentsPage />}</AuthGuard>
+        </Route>
+        <Route path="/interview-toolkits">
+          <AuthGuard roles={['student', 'admin', 'employee']}>{() => <InterviewToolkitsPage />}</AuthGuard>
+        </Route>
+        <Route path="/interview-toolkits/:id">
+          <AuthGuard roles={['student', 'admin', 'employee']}>{() => <InterviewToolkitDetailPage />}</AuthGuard>
         </Route>
         <Route path="/learning-days/:id">
           <AuthGuard roles={['student', 'employee', 'admin']}>{() => <DailyClassPage />}</AuthGuard>

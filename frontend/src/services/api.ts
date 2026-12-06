@@ -472,6 +472,252 @@ export const programsApi = {
   }
 };
 
+export interface ChecklistAssignmentProgressState {
+  id: string | null;
+  template_id: string;
+  status: 'assigned' | 'started' | 'submitted' | 'verified' | 'rejected';
+  points_earned: number;
+  reward_awarded: boolean;
+  started_at: string | null;
+  submitted_at: string | null;
+  verified_at: string | null;
+  reviewed_at?: string | null;
+  review_comments?: string | null;
+  evidence: {
+    evidence_type?: string;
+    completed_steps?: string[];
+    submitted_at?: string;
+  } | null;
+}
+
+export interface ChecklistAssignmentItem {
+  id: string;
+  program_id: string;
+  track_id: string | null;
+  track_name: string | null;
+  day_id: string | null;
+  day_number: number | null;
+  day_title: string | null;
+  category: string;
+  title: string;
+  description: string | null;
+  instructions: string[];
+  points_reward: number;
+  estimated_minutes: number;
+  difficulty: string;
+  require_approval: boolean;
+  display_order: number;
+  active: boolean;
+  created_at: string;
+  assignment: ChecklistAssignmentProgressState;
+}
+
+export interface PendingChecklistSubmission {
+  submission_id: string;
+  template_id: string;
+  template_title: string;
+  category: string;
+  day_id: string | null;
+  day_number: number | null;
+  day_title: string | null;
+  student_id: string;
+  student_name: string;
+  student_email: string;
+  submitted_at: string;
+  points_reward: number;
+}
+
+export const checklistAssignmentsApi = {
+  listForProgram: (programId: string, studentId?: string, dayId?: string) => {
+    const params = new URLSearchParams();
+    if (studentId) params.set('student_id', studentId);
+    if (dayId) params.set('day_id', dayId);
+    const qs = params.toString();
+    return request<ChecklistAssignmentItem[]>(`/programs/${programId}/checklist-assignments${qs ? `?${qs}` : ''}`);
+  },
+  listMine: (programId?: string, dayId?: string) => {
+    const params = new URLSearchParams();
+    if (programId) params.set('program_id', programId);
+    if (dayId) params.set('day_id', dayId);
+    const qs = params.toString();
+    return request<ChecklistAssignmentItem[]>(`/student/checklist-assignments${qs ? `?${qs}` : ''}`);
+  },
+  create: (
+    programId: string,
+    data: {
+      track_id?: string | null;
+      day_id?: string | null;
+      category: string;
+      title: string;
+      description?: string | null;
+      instructions: string[] | string;
+      points_reward?: number;
+      estimated_minutes?: number;
+      difficulty?: string;
+      require_approval?: boolean;
+      display_order?: number;
+    }
+  ) =>
+    request<ChecklistAssignmentItem>(`/programs/${programId}/checklist-assignments`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  update: (
+    templateId: string,
+    data: Partial<{
+      track_id: string | null;
+      day_id: string | null;
+      category: string;
+      title: string;
+      description: string | null;
+      instructions: string[] | string;
+      points_reward: number;
+      estimated_minutes: number;
+      difficulty: string;
+      require_approval: boolean;
+      display_order: number;
+      active: boolean;
+    }>
+  ) =>
+    request<ChecklistAssignmentItem>(`/checklist-assignments/${templateId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  delete: (templateId: string) =>
+    request<{ status: string; id: string }>(`/checklist-assignments/${templateId}`, {
+      method: 'DELETE',
+    }),
+  start: (templateId: string) =>
+    request<ChecklistAssignmentItem>(`/checklist-assignments/${templateId}/start`, {
+      method: 'POST',
+    }),
+  submit: (templateId: string, completedSteps: string[]) =>
+    request<ChecklistAssignmentItem>(`/checklist-assignments/${templateId}/submit`, {
+      method: 'POST',
+      body: JSON.stringify({ completed_steps: completedSteps }),
+    }),
+  listPendingReviews: (programId: string) =>
+    request<PendingChecklistSubmission[]>(`/programs/${programId}/checklist-submissions/pending`),
+  reviewSubmission: (submissionId: string, action: 'approve' | 'reject', reviewComments?: string) =>
+    request<ChecklistAssignmentItem>(`/checklist-assignments/submissions/${submissionId}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ action, review_comments: reviewComments || null }),
+    }),
+};
+
+export interface InterviewToolkitItem {
+  id: string;
+  day_id: string;
+  item_type: 'concept_explorer' | 'knowledge_check' | 'quick_revision' | 'custom' | string;
+  title: string;
+  url: string | null;
+  notes: string | null;
+  display_order: number;
+}
+
+export interface InterviewToolkitDay {
+  id: string;
+  toolkit_id: string;
+  day_number: number;
+  title: string;
+  description: string | null;
+  published: boolean;
+  completed: boolean;
+  unlocked: boolean;
+  items: InterviewToolkitItem[];
+}
+
+export interface AssignedToolkitStudent {
+  id: string;
+  full_name: string;
+  email: string;
+  assigned_at: string;
+}
+
+export interface InterviewToolkit {
+  id: string;
+  title: string;
+  description: string | null;
+  status: string;
+  created_at: string;
+  total_days: number;
+  completed_days: number;
+  progress: number;
+  assigned_count?: number;
+  assigned_students?: AssignedToolkitStudent[];
+  days: InterviewToolkitDay[];
+}
+
+export const interviewToolkitsApi = {
+  list: () => request<InterviewToolkit[]>('/interview-toolkits'),
+  get: (toolkitId: string) => request<InterviewToolkit>(`/interview-toolkits/${toolkitId}`),
+  create: (data: { title: string; description?: string | null; status?: string }) =>
+    request<InterviewToolkit>('/interview-toolkits', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  update: (toolkitId: string, data: { title?: string; description?: string | null; status?: string }) =>
+    request<InterviewToolkit>(`/interview-toolkits/${toolkitId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  delete: (toolkitId: string) =>
+    request<{ status: string; id: string }>(`/interview-toolkits/${toolkitId}`, {
+      method: 'DELETE',
+    }),
+  addDay: (
+    toolkitId: string,
+    data: {
+      day_number?: number;
+      title: string;
+      description?: string | null;
+      published?: boolean;
+      items?: Array<{ item_type: string; title: string; url?: string | null; notes?: string | null }>;
+    }
+  ) =>
+    request<InterviewToolkit>(`/interview-toolkits/${toolkitId}/days`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  deleteDay: (dayId: string) =>
+    request<{ status: string; id: string }>(`/interview-toolkit-days/${dayId}`, {
+      method: 'DELETE',
+    }),
+  addItem: (
+    dayId: string,
+    data: { item_type: string; title: string; url?: string | null; notes?: string | null }
+  ) =>
+    request<InterviewToolkitItem>(`/interview-toolkit-days/${dayId}/items`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateItem: (
+    itemId: string,
+    data: { item_type: string; title: string; url?: string | null; notes?: string | null }
+  ) =>
+    request<InterviewToolkitItem>(`/interview-toolkit-items/${itemId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  deleteItem: (itemId: string) =>
+    request<{ status: string; id: string }>(`/interview-toolkit-items/${itemId}`, {
+      method: 'DELETE',
+    }),
+  completeDay: (dayId: string) =>
+    request<InterviewToolkit>(`/interview-toolkit-days/${dayId}/complete`, {
+      method: 'POST',
+    }),
+  assignStudents: (toolkitId: string, studentIds: string[]) =>
+    request<{ status: string; added: number }>(`/interview-toolkits/${toolkitId}/assign`, {
+      method: 'POST',
+      body: JSON.stringify({ student_ids: studentIds }),
+    }),
+  unassignStudent: (toolkitId: string, studentId: string) =>
+    request<{ status: string; student_id: string }>(`/interview-toolkits/${toolkitId}/assign/${studentId}`, {
+      method: 'DELETE',
+    }),
+};
+
 // Enrollments & Day Unlocking Rules
 export const enrollmentsApi = {
   list: () => request<any[]>('/enrollments'),

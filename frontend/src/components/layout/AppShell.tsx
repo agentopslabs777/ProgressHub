@@ -5,7 +5,7 @@ import {
   LayoutDashboard, Users, GraduationCap, Layers, BookOpen,
   ClipboardList, MessageSquare,
   ShieldAlert, Bell, LogOut, Menu, X, ChevronRight, Sparkles,
-  FileSpreadsheet, Gift, Wallet, CreditCard, ShoppingBag, Receipt, Award, KeyRound, Clock
+  FileSpreadsheet, Gift, Wallet, CreditCard, ShoppingBag, Receipt, Award, KeyRound, Clock, CheckSquare, Compass
 } from 'lucide-react';
 import { User, authApi, notificationsApi } from '@/services/api';
 import { Modal } from '@/components/common/UIComponents';
@@ -93,6 +93,8 @@ export function AppShell({ user, children }: AppShellProps) {
   const studentNav = [
     { label: 'Overview', href: '/dashboard', icon: LayoutDashboard },
     { label: 'My Programs', href: '/my-programs', icon: BookOpen },
+    { label: 'Profile Assignments', href: '/profile-assignments', icon: CheckSquare },
+    { label: 'Interview Tool Kit', href: '/interview-toolkits', icon: Compass },
     { label: 'Explore & Purchase Programs', href: '/explore-programs', icon: ShoppingBag },
     { label: 'Reward Points Wallet', href: '/wallet', icon: Wallet },
     { label: 'Referral Program', href: '/referrals', icon: Gift },

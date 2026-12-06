@@ -1,16 +1,21 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Link } from 'wouter';
+import { Link, useLocation } from 'wouter';
 import {
   Plus, BookOpen, ChevronRight, Layers, CheckCircle, Edit,
-  Sparkles, Gift, Coins, Tag, RefreshCw, Trash2
+  Sparkles, Gift, Coins, Tag, RefreshCw, Trash2, Compass
 } from 'lucide-react';
-import { programsApi } from '@/services/api';
+import { programsApi, interviewToolkitsApi } from '@/services/api';
 import { PageTitle, StatusBadge, EmptyState, LoadingState, ErrorState, Modal } from '@/components/common/UIComponents';
 
 export function ProgramsPage() {
   const queryClient = useQueryClient();
+  const [, setLocation] = useLocation();
   const [createOpen, setCreateOpen] = useState(false);
+  const [toolkitModalOpen, setToolkitModalOpen] = useState(false);
+  const [toolkitTitle, setToolkitTitle] = useState('');
+  const [toolkitDesc, setToolkitDesc] = useState('');
+  const [toolkitError, setToolkitError] = useState('');
   const [editOpen, setEditOpen] = useState(false);
   const [selectedProgram, setSelectedProgram] = useState<any>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
@@ -31,6 +36,30 @@ export function ProgramsPage() {
   const { data: programs = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: ['programs'],
     queryFn: programsApi.list
+  });
+
+  const { data: toolkits = [] } = useQuery({
+    queryKey: ['interview_toolkits'],
+    queryFn: interviewToolkitsApi.list
+  });
+
+  const createToolkitMutation = useMutation({
+    mutationFn: interviewToolkitsApi.create,
+    onSuccess: (created) => {
+      queryClient.invalidateQueries({ queryKey: ['interview_toolkits'] });
+      setToolkitModalOpen(false);
+      setToolkitTitle('');
+      setToolkitDesc('');
+      setToolkitError('');
+      setLocation(`/interview-toolkits/${created.id}`);
+    },
+    onError: (err: any) => setToolkitError(err.message || 'Failed to create Interview Tool Kit')
+  });
+
+  const deleteToolkitMutation = useMutation({
+    mutationFn: (tkId: string) => interviewToolkitsApi.delete(tkId),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['interview_toolkits'] }),
+    onError: (err: any) => alert(err?.message || 'Failed to delete Interview Tool Kit')
   });
 
   const createMutation = useMutation({
@@ -115,6 +144,17 @@ export function ProgramsPage() {
               onClick={() => { resetForm(); setCreateOpen(true); }}
             >
               <Plus size={14} /> Add New Course
+            </button>
+            <button
+              className="btn text-xs flex items-center gap-1.5 font-bold shadow-sm bg-[#0056d2] hover:bg-[#0044a8] text-white"
+              onClick={() => {
+                setToolkitTitle('');
+                setToolkitDesc('');
+                setToolkitError('');
+                setToolkitModalOpen(true);
+              }}
+            >
+              <Compass size={14} /> Interview Tool Kit
             </button>
           </div>
         }
@@ -591,6 +631,146 @@ export function ProgramsPage() {
               </button>
             </div>
           </div>
+        </Modal>
+      )}
+
+      {/* INTERVIEW TOOL KITS LIST SECTION */}
+      <div className="panel p-6 bg-white border border-[#e4ebe4] space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#edf0ea] pb-3">
+          <div>
+            <h3 className="text-base font-bold text-[#1e293b] flex items-center gap-2">
+              <Compass size={18} className="text-[#0056d2]" />
+              Interview Tool Kits ({toolkits.length})
+            </h3>
+            <p className="text-xs text-[#64748b] mt-0.5">
+              Day-wise concept & interview prep links (Interactive Concept Explorer, Knowledge Check, Quick Revision & Interview Prep, plus custom items). No approval or points required.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setToolkitTitle('');
+              setToolkitDesc('');
+              setToolkitError('');
+              setToolkitModalOpen(true);
+            }}
+            className="btn text-xs flex items-center gap-1.5 font-bold bg-[#0056d2] hover:bg-[#0044a8] text-white"
+          >
+            <Plus size={14} /> New Interview Tool Kit
+          </button>
+        </div>
+
+        {toolkits.length === 0 ? (
+          <div className="py-6 text-center text-xs text-[#64748b]">
+            No Interview Tool Kits created yet. Click <strong>Interview Tool Kit</strong> above to create one.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {toolkits.map((tk) => (
+              <div
+                key={tk.id}
+                className="p-4 rounded-xl border border-[#e2e8f0] bg-[#fafbfc] hover:bg-white transition flex items-center justify-between gap-3"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-sm font-bold text-[#0f172a]">{tk.title}</h4>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      {tk.total_days} {tk.total_days === 1 ? 'Day' : 'Days'}
+                    </span>
+                  </div>
+                  {tk.description && (
+                    <p className="text-xs text-[#64748b] line-clamp-1">{tk.description}</p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Link
+                    href={`/interview-toolkits/${tk.id}`}
+                    className="btn btn-soft text-xs font-semibold flex items-center gap-1 text-[#0056d2]"
+                  >
+                    Manage Days <ChevronRight size={13} />
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (confirm(`Delete Interview Tool Kit "${tk.title}"?`)) {
+                        deleteToolkitMutation.mutate(tk.id);
+                      }
+                    }}
+                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                    title="Delete Tool Kit"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* CREATE INTERVIEW TOOL KIT MODAL */}
+      {toolkitModalOpen && (
+        <Modal title="Create Interview Tool Kit" onClose={() => setToolkitModalOpen(false)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setToolkitError('');
+              if (!toolkitTitle.trim()) {
+                setToolkitError('Please enter a Tool Kit name.');
+                return;
+              }
+              createToolkitMutation.mutate({
+                title: toolkitTitle.trim(),
+                description: toolkitDesc.trim() || null,
+                status: 'published',
+              });
+            }}
+            className="space-y-4 text-xs"
+          >
+            {toolkitError && (
+              <div className="rounded-lg bg-[#faecea] p-2.5 text-xs font-medium text-[#b8483d] border border-[#f5c4be]">
+                {toolkitError}
+              </div>
+            )}
+            <div>
+              <label className="mb-1 block font-semibold text-[#334155]">Interview Tool Kit Name *</label>
+              <input
+                type="text"
+                required
+                value={toolkitTitle}
+                onChange={(e) => setToolkitTitle(e.target.value)}
+                placeholder="e.g. Python & SQL Interview Tool Kit"
+                className="field text-xs"
+                autoFocus
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold text-[#334155]">Description (Optional)</label>
+              <textarea
+                rows={2}
+                value={toolkitDesc}
+                onChange={(e) => setToolkitDesc(e.target.value)}
+                placeholder="Day-by-day Interactive Concept Explorer, Knowledge Check & Quick Revision links..."
+                className="field text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#edf0ea]">
+              <button
+                type="button"
+                className="btn btn-soft text-xs"
+                onClick={() => setToolkitModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={createToolkitMutation.isPending}
+                className="btn text-xs font-bold bg-[#0056d2] hover:bg-[#0044a8] text-white"
+              >
+                {createToolkitMutation.isPending ? 'Creating…' : 'Create Tool Kit'}
+              </button>
+            </div>
+          </form>
         </Modal>
       )}
     </div>
