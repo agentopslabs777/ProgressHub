@@ -171,15 +171,10 @@ def assign_employee_to_enrollment(
     if not enrollment:
         raise HTTPException(status_code=404, detail="Enrollment not found")
 
-    if not data.employee_id:
-        raise HTTPException(
-            status_code=400,
-            detail="Assigning a supporting teacher (employee) is compulsory for enrollment."
-        )
-
-    emp = db.query(User).filter(User.id == data.employee_id, User.role == "employee").first()
-    if not emp:
-        raise HTTPException(status_code=404, detail="Assigned supporting teacher (employee) not found")
+    if data.employee_id:
+        emp = db.query(User).filter(User.id == data.employee_id, User.role == "employee").first()
+        if not emp:
+            raise HTTPException(status_code=404, detail="Assigned supporting teacher (employee) not found")
         enrollment.employee_id = emp.id
     else:
         enrollment.employee_id = None

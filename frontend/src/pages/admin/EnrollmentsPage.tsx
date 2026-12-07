@@ -71,7 +71,8 @@ export function EnrollmentsPage() {
       queryClient.invalidateQueries({ queryKey: ['enrollments'] });
       setAssignOpen(false);
       setSelectedEnrollment(null);
-    }
+    },
+    onError: (err: any) => alert(err?.message || 'Failed to assign supporting teacher')
   });
 
   const resetForm = () => {
