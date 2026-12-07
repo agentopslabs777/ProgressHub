@@ -250,6 +250,36 @@ function DailyClassContent({ id }: { id: string }) {
     );
   };
 
+  const checklist = day?.checklist || [];
+  const tasks = day?.tasks || [];
+
+  // Selective Day Sections: only show what Admin configured/selected for this day
+  const hasSummary = Boolean(day?.summary_url || day?.summary_main || day?.summary_english || day?.summary_telugu);
+  const hasVideo = Boolean(day?.video_url || day?.summary_video_url);
+  const hasQuiz = Boolean(day?.quiz_url || (day?.quiz_questions && day.quiz_questions.length > 0));
+  const hasAssignment = Boolean(
+    day?.assignment_url ||
+    day?.description ||
+    checklist.length > 0 ||
+    tasks.length > 0 ||
+    dayChecklistAssignments.length > 0
+  );
+  const hasSubmission = Boolean(day?.require_google_drive_submission);
+
+  // Auto-select the first enabled tab when day loads
+  useEffect(() => {
+    if (!day) return;
+    const enabledTabs: Array<'summary' | 'video' | 'quiz' | 'assignment' | 'submission'> = [];
+    if (hasSummary) enabledTabs.push('summary');
+    if (hasVideo) enabledTabs.push('video');
+    if (hasQuiz) enabledTabs.push('quiz');
+    if (hasAssignment) enabledTabs.push('assignment');
+    if (hasSubmission) enabledTabs.push('submission');
+    if (enabledTabs.length > 0 && !enabledTabs.includes(activeTab)) {
+      setActiveTab(enabledTabs[0]);
+    }
+  }, [day, hasSummary, hasVideo, hasQuiz, hasAssignment, hasSubmission, activeTab]);
+
   if (isLoading) return <LoadingState label="Loading daily curriculum and learning session" />;
   if (isError || !day) {
     if ((error as any)?.status === 403) {
@@ -273,8 +303,6 @@ function DailyClassContent({ id }: { id: string }) {
     return <ErrorState error={(error as Error)?.message} retry={() => refetch()} />;
   }
 
-  const checklist = day.checklist || [];
-  const tasks = day.tasks || [];
   const resources = day.resources || [];
   const latestDrive = day.google_drive_submission;
   const activeDrive = optimisticDrive || latestDrive;
@@ -284,19 +312,6 @@ function DailyClassContent({ id }: { id: string }) {
   const requiredChecklist = checklist.filter((i: any) => i.is_required);
   const completedRequired = requiredChecklist.filter((i: any) => i.completed).length;
   const allRequiredChecklistDone = requiredChecklist.length === 0 || completedRequired === requiredChecklist.length;
-
-  // Selective Day Sections: only show what Admin configured/selected for this day
-  const hasSummary = Boolean(day.summary_url || day.summary_main || day.summary_english || day.summary_telugu);
-  const hasVideo = Boolean(day.video_url || day.summary_video_url);
-  const hasQuiz = Boolean(day.quiz_url || (day.quiz_questions && day.quiz_questions.length > 0));
-  const hasAssignment = Boolean(
-    day.assignment_url ||
-    day.description ||
-    checklist.length > 0 ||
-    tasks.length > 0 ||
-    dayChecklistAssignments.length > 0
-  );
-  const hasSubmission = Boolean(day.require_google_drive_submission);
 
   // Gated Progression Logic (skipped sections count as done so they don't block)
   const isSummaryUnlocked = true;
@@ -313,19 +328,6 @@ function DailyClassContent({ id }: { id: string }) {
 
   const isSubmissionUnlocked = !hasSubmission || Boolean(day.is_completed || isReviewer || (isAssignmentUnlocked && isAssignmentDone));
   const isSubmissionDone = Boolean(activeDrive || day.is_completed);
-
-  // Auto-select the first enabled tab when day loads
-  useEffect(() => {
-    const enabledTabs: Array<'summary' | 'video' | 'quiz' | 'assignment' | 'submission'> = [];
-    if (hasSummary) enabledTabs.push('summary');
-    if (hasVideo) enabledTabs.push('video');
-    if (hasQuiz) enabledTabs.push('quiz');
-    if (hasAssignment) enabledTabs.push('assignment');
-    if (hasSubmission) enabledTabs.push('submission');
-    if (enabledTabs.length > 0 && !enabledTabs.includes(activeTab)) {
-      setActiveTab(enabledTabs[0]);
-    }
-  }, [hasSummary, hasVideo, hasQuiz, hasAssignment, hasSubmission, activeTab]);
 
   const handleTabClick = (tab: 'summary' | 'video' | 'quiz' | 'assignment' | 'submission') => {
     if (tab === 'summary') {
