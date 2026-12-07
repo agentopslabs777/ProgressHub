@@ -145,7 +145,26 @@ def test_checklist_assignments_end_to_end_and_security():
     )
     assert unauth_start.status_code == 403
 
-    # 4. Enrolled student starts assignment
+    # 3b. LinkedIn Profile task (tpl1) is LOCKED until Resume Profile task (res2) is completed!
+    tpl2 = res2.json()
+    locked_linkedin = client.post(
+        f"/api/v1/checklist-assignments/{tpl1['id']}/start",
+        headers=student_headers,
+    )
+    assert locked_linkedin.status_code == 403
+
+    # Complete Resume Profile task (tpl2) first -> unlocks LinkedIn Profile task (tpl1)
+    start_r = client.post(f"/api/v1/checklist-assignments/{tpl2['id']}/start", headers=student_headers)
+    assert start_r.status_code == 200
+    sub_r = client.post(
+        f"/api/v1/checklist-assignments/{tpl2['id']}/submit",
+        headers=student_headers,
+        json={"completed_steps": ["Add full name and contact details", "Add LinkedIn URL"]},
+    )
+    assert sub_r.status_code == 200
+    assert sub_r.json()["assignment"]["status"] == "verified"
+
+    # 4. Enrolled student starts LinkedIn Profile assignment now that Resume Profile is done
     start_res = client.post(
         f"/api/v1/checklist-assignments/{tpl1['id']}/start",
         headers=student_headers,
@@ -196,7 +215,7 @@ def test_checklist_assignments_end_to_end_and_security():
     try:
         wallet = db.query(RewardWallet).filter(RewardWallet.user_id == student_id).first()
         assert wallet is not None
-        assert float(wallet.balance) == 10.0
+        assert float(wallet.balance) == 25.0
     finally:
         db.close()
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Award, CheckCircle, Clock, Upload, X, AlertCircle } from 'lucide-react';
+import { Award, CheckCircle, Clock, Lock, Upload, X, AlertCircle } from 'lucide-react';
 import type { ChecklistAssignmentItem } from '@/services/api';
 import { canSubmitChecklist, parseChecklistSteps } from '@/lib/checklistProgress';
 
@@ -30,6 +30,7 @@ export function ChecklistTaskCard({
   );
 
   const status = item.assignment?.status || 'assigned';
+  const isLocked = item.unlocked === false;
   const allStepsChecked = canSubmitChecklist(checklistSteps, checkedSteps);
 
   useEffect(() => {
@@ -61,6 +62,13 @@ export function ChecklistTaskCard({
   };
 
   const renderStatusBadge = () => {
+    if (isLocked) {
+      return (
+        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200 shrink-0">
+          <Lock size={12} /> Locked
+        </span>
+      );
+    }
     if (status === 'verified') {
       return (
         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
@@ -174,6 +182,13 @@ export function ChecklistTaskCard({
         {/* Action Button / Status Footer */}
         {!readOnly && (
           <div className="pt-1">
+            {isLocked ? (
+              <div className="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-center gap-2 text-xs font-semibold text-slate-600">
+                <Lock size={14} className="text-slate-500 shrink-0" />
+                <span>{item.lock_reason || 'Complete the previous task first to unlock this assignment.'}</span>
+              </div>
+            ) : (
+            <>
             {status === 'assigned' && (
               <button
                 type="button"
@@ -219,6 +234,8 @@ export function ChecklistTaskCard({
                   This task has been marked as completed.
                 </p>
               </div>
+            )}
+            </>
             )}
           </div>
         )}

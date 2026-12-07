@@ -115,6 +115,7 @@ export function StudentProgramView() {
   });
 
   const currentStudent = assignedStudents.find((s: any) => s.student_id === selectedStudentId);
+  const showTracksSection = Boolean(isFacultyOrAdmin || checklistAssignments.length === 0);
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto pb-12">
@@ -163,13 +164,17 @@ export function StudentProgramView() {
       )}
 
       <PageTitle
-        eyebrow="Curriculum Tracks"
-        title="Learning Tracks & Sequential Day Progression"
-        description="Main course modules have no lock system and can be accessed freely at any time. Submodules inside each module unlock sequentially upon daily assignment submissions."
+        eyebrow={showTracksSection ? 'Curriculum Tracks' : 'Checklist Assignments'}
+        title={showTracksSection ? 'Learning Tracks & Sequential Day Progression' : 'Profile & Checklist Assignments'}
+        description={
+          showTracksSection
+            ? 'Main course modules have no lock system and can be accessed freely at any time. Submodules inside each module unlock sequentially upon daily assignment submissions.'
+            : 'Complete each checklist task one by one. Complete all Resume Profile tasks to unlock LinkedIn Profile, GitHub Profile, and Digital Portfolio.'
+        }
       />
 
-      {/* Module Navigation Tabs */}
-      {tracks.length > 1 && (
+      {/* Module Navigation Tabs (only when tracks are shown) */}
+      {showTracksSection && tracks.length > 1 && (
         <div className="panel p-3.5 bg-white border border-[#dce6df] rounded-2xl flex flex-wrap items-center justify-between gap-3 shadow-2xs">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-bold uppercase tracking-wider text-[#345243] flex items-center gap-1.5 mr-1">
@@ -217,7 +222,7 @@ export function StudentProgramView() {
         </div>
       )}
 
-      {tracks.length === 0 ? (
+      {showTracksSection && (tracks.length === 0 ? (
         <div className="panel p-8 bg-white border border-[#e1e8e1] rounded-2xl">
           <EmptyState
             title="Curriculum being prepared"
@@ -362,7 +367,7 @@ export function StudentProgramView() {
             </div>
           ))}
         </div>
-      )}
+      ))}
 
       {/* CHECKLIST ASSIGNMENTS SECTION */}
       {checklistAssignments.length > 0 && (

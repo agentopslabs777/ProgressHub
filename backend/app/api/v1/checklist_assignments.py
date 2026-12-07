@@ -90,11 +90,79 @@ class ChecklistReviewRequest(BaseModel):
     review_comments: Optional[str] = None
 
 
+CATEGORY_ORDER = ["resume", "linkedin", "github", "digital"]
+
+
+def _category_rank(cat: Optional[str]) -> tuple:
+    slug = (cat or "").strip().lower()
+    for idx, kw in enumerate(CATEGORY_ORDER):
+        if kw in slug:
+            return (0, idx, slug)
+    return (1, 0, slug)
+
+
+def _compute_unlock_map(
+    db: Session,
+    program_id: str,
+    enrollment_id: Optional[str],
+) -> dict:
+    """
+    Returns {template_id: (unlocked: bool, lock_reason: Optional[str])}
+    enforcing sequential category order (Resume -> LinkedIn -> GitHub -> Digital -> Custom)
+    and one-by-one task order within each category.
+    """
+    all_active = (
+        db.query(ChecklistAssignmentTemplate)
+        .filter(
+            ChecklistAssignmentTemplate.program_id == program_id,
+            ChecklistAssignmentTemplate.active == True,
+        )
+        .order_by(
+            ChecklistAssignmentTemplate.display_order.asc(),
+            ChecklistAssignmentTemplate.created_at.asc(),
+        )
+        .all()
+    )
+    ordered = sorted(
+        all_active,
+        key=lambda t: (_category_rank(t.category), t.display_order or 0, t.created_at),
+    )
+
+    verified_ids = set()
+    if enrollment_id and ordered:
+        subs = (
+            db.query(ChecklistAssignmentSubmission)
+            .filter(
+                ChecklistAssignmentSubmission.enrollment_id == enrollment_id,
+                ChecklistAssignmentSubmission.template_id.in_([t.id for t in ordered]),
+            )
+            .all()
+        )
+        verified_ids = {s.template_id for s in subs if s.status == "verified"}
+
+    unlock_map = {}
+    blocking_tpl: Optional[ChecklistAssignmentTemplate] = None
+    for t in ordered:
+        if blocking_tpl is None:
+            unlock_map[t.id] = (True, None)
+            if t.id not in verified_ids:
+                blocking_tpl = t
+        else:
+            if (blocking_tpl.category or "").strip().lower() != (t.category or "").strip().lower():
+                reason = f"Complete all {blocking_tpl.category} tasks first to unlock {t.category}."
+            else:
+                reason = f"Complete '{blocking_tpl.title}' first to unlock this task."
+            unlock_map[t.id] = (False, reason)
+    return unlock_map
+
+
 def _serialize_template(
     t: ChecklistAssignmentTemplate,
     sub: Optional[ChecklistAssignmentSubmission] = None,
     track_name: Optional[str] = None,
     day_info: Optional[LearningDay] = None,
+    unlocked: bool = True,
+    lock_reason: Optional[str] = None,
 ) -> dict:
     steps = parse_checklist_steps(t.instructions)
     evidence = None
@@ -122,6 +190,8 @@ def _serialize_template(
         "require_approval": bool(getattr(t, "require_approval", False)),
         "display_order": t.display_order,
         "active": t.active,
+        "unlocked": unlocked,
+        "lock_reason": lock_reason,
         "created_at": t.created_at,
         "assignment": {
             "id": sub.id if sub else None,
@@ -206,6 +276,7 @@ def list_program_checklist_assignments(
         }
 
     sub_map = {}
+    unlock_map = {}
     target_student_id = None
     if current_user.role == "student":
         target_student_id = current_user.id
@@ -232,10 +303,23 @@ def list_program_checklist_assignments(
                 .all()
             )
             sub_map = {s.template_id: s for s in subs}
+            unlock_map = _compute_unlock_map(db, program_id, enrollment.id)
+
+    sorted_templates = sorted(
+        templates,
+        key=lambda t: (_category_rank(t.category), t.display_order or 0, t.created_at),
+    )
 
     return [
-        _serialize_template(t, sub_map.get(t.id), track_map.get(t.track_id), day_map.get(t.day_id))
-        for t in templates
+        _serialize_template(
+            t,
+            sub_map.get(t.id),
+            track_map.get(t.track_id),
+            day_map.get(t.day_id),
+            unlocked=unlock_map.get(t.id, (True, None))[0] if target_student_id else True,
+            lock_reason=unlock_map.get(t.id, (True, None))[1] if target_student_id else None,
+        )
+        for t in sorted_templates
     ]
 
 
@@ -467,14 +551,33 @@ def list_my_checklist_assignments(
         .all()
     )
     sub_map = {(s.enrollment_id, s.template_id): s for s in subs}
+    unlock_by_prog = {
+        enr.program_id: _compute_unlock_map(db, enr.program_id, enr.id)
+        for enr in enrollments
+    }
+
+    sorted_templates = sorted(
+        templates,
+        key=lambda t: (_category_rank(t.category), t.display_order or 0, t.created_at),
+    )
 
     results = []
-    for t in templates:
+    for t in sorted_templates:
         enr = enr_by_prog.get(t.program_id)
         if not enr:
             continue
         sub = sub_map.get((enr.id, t.id))
-        results.append(_serialize_template(t, sub, track_map.get(t.track_id), day_map.get(t.day_id)))
+        is_unlocked, lock_reason = unlock_by_prog.get(t.program_id, {}).get(t.id, (True, None))
+        results.append(
+            _serialize_template(
+                t,
+                sub,
+                track_map.get(t.track_id),
+                day_map.get(t.day_id),
+                unlocked=is_unlocked,
+                lock_reason=lock_reason,
+            )
+        )
     return results
 
 
@@ -499,6 +602,14 @@ def start_checklist_assignment(
         raise HTTPException(status_code=404, detail="Checklist assignment not found")
 
     enrollment = _get_student_active_enrollment(db, current_user.id, tpl.program_id)
+
+    unlock_map = _compute_unlock_map(db, tpl.program_id, enrollment.id)
+    is_unlocked, lock_reason = unlock_map.get(tpl.id, (True, None))
+    if not is_unlocked:
+        raise HTTPException(
+            status_code=403,
+            detail=lock_reason or "Complete the previous checklist task first to unlock this task.",
+        )
 
     sub = (
         db.query(ChecklistAssignmentSubmission)
@@ -561,6 +672,14 @@ def submit_checklist_assignment(
         raise HTTPException(status_code=404, detail="Checklist assignment not found")
 
     enrollment = _get_student_active_enrollment(db, current_user.id, tpl.program_id)
+
+    unlock_map = _compute_unlock_map(db, tpl.program_id, enrollment.id)
+    is_unlocked, lock_reason = unlock_map.get(tpl.id, (True, None))
+    if not is_unlocked:
+        raise HTTPException(
+            status_code=403,
+            detail=lock_reason or "Complete the previous checklist task first to unlock this task.",
+        )
 
     expected_steps = parse_checklist_steps(tpl.instructions)
     if not expected_steps:

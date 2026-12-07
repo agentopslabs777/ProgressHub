@@ -508,6 +508,8 @@ export interface ChecklistAssignmentItem {
   require_approval: boolean;
   display_order: number;
   active: boolean;
+  unlocked?: boolean;
+  lock_reason?: string | null;
   created_at: string;
   assignment: ChecklistAssignmentProgressState;
 }
