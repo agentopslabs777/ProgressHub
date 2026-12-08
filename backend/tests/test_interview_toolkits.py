@@ -139,6 +139,35 @@ def test_interview_toolkit_day_wise_unlock_and_custom_items():
     assert updated_days[0]["completed"] is True
     assert updated_days[1]["unlocked"] is True
 
+    # 9. Module creation, day inside module, update, and delete
+    mod_res = client.post(
+        f"/api/v1/interview-toolkits/{tk_id}/modules",
+        headers=admin_headers,
+        json={"name": "Module 1: Core Foundations", "description": "Basics"},
+    )
+    assert mod_res.status_code == 201
+    mod_id = mod_res.json()["modules"][0]["id"]
+
+    mod_day_res = client.post(
+        f"/api/v1/interview-toolkits/{tk_id}/days",
+        headers=admin_headers,
+        json={"module_id": mod_id, "day_number": 3, "title": "Trees & Graphs"},
+    )
+    assert mod_day_res.status_code == 201
+    assert len(mod_day_res.json()["modules"][0]["days"]) == 1
+    assert mod_day_res.json()["modules"][0]["days"][0]["module_id"] == mod_id
+
+    mod_patch = client.patch(
+        f"/api/v1/interview-toolkit-modules/{mod_id}",
+        headers=admin_headers,
+        json={"name": "Module 1: Updated"},
+    )
+    assert mod_patch.status_code == 200
+    assert mod_patch.json()["modules"][0]["name"] == "Module 1: Updated"
+
+    mod_del = client.delete(f"/api/v1/interview-toolkit-modules/{mod_id}", headers=admin_headers)
+    assert mod_del.status_code == 200
+
     # Cleanup toolkit and test student so no dummy data remains
     client.delete(f"/api/v1/interview-toolkits/{tk_id}", headers=admin_headers)
     db = SessionLocal()

@@ -5,16 +5,25 @@ import {
   ArrowLeft,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Compass,
   ExternalLink,
   HelpCircle,
+  Layers,
   Lock,
   Plus,
   Sparkles,
   Trash2,
   Users,
 } from 'lucide-react';
-import { authApi, interviewToolkitsApi, studentsApi, type InterviewToolkitItem } from '@/services/api';
+import {
+  authApi,
+  interviewToolkitsApi,
+  studentsApi,
+  type InterviewToolkitDay,
+  type InterviewToolkitItem,
+} from '@/services/api';
 import { EmptyState, ErrorState, LoadingState, Modal, PageTitle } from '@/components/common/UIComponents';
 
 function safeHref(url?: string | null): string {
@@ -61,8 +70,16 @@ export function InterviewToolkitDetailPage() {
     enabled: !!id,
   });
 
+  // Module state (Admin & expand/collapse)
+  const [addModuleOpen, setAddModuleOpen] = useState(false);
+  const [moduleName, setModuleName] = useState('');
+  const [moduleDesc, setModuleDesc] = useState('');
+  const [moduleError, setModuleError] = useState('');
+  const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({});
+
   // Add Day modal state (Admin)
   const [addDayOpen, setAddDayOpen] = useState(false);
+  const [selectedModuleId, setSelectedModuleId] = useState<string>('');
   const [dayNumber, setDayNumber] = useState<number>(1);
   const [dayTitle, setDayTitle] = useState('');
   const [dayDesc, setDayDesc] = useState('');
@@ -107,6 +124,25 @@ export function InterviewToolkitDetailPage() {
   const unassignMutation = useMutation({
     mutationFn: (studentId: string) => interviewToolkitsApi.unassignStudent(id, studentId),
     onSuccess: invalidate,
+  });
+
+  const addModuleMutation = useMutation({
+    mutationFn: (payload: { name: string; description?: string | null }) =>
+      interviewToolkitsApi.addModule(id, payload),
+    onSuccess: () => {
+      invalidate();
+      setAddModuleOpen(false);
+      setModuleName('');
+      setModuleDesc('');
+      setModuleError('');
+    },
+    onError: (err: any) => setModuleError(err?.message || 'Failed to add module'),
+  });
+
+  const deleteModuleMutation = useMutation({
+    mutationFn: (moduleId: string) => interviewToolkitsApi.deleteModule(moduleId),
+    onSuccess: invalidate,
+    onError: (err: any) => alert(err?.message || 'Failed to delete module'),
   });
 
   const addDayMutation = useMutation({
@@ -157,6 +193,173 @@ export function InterviewToolkitDetailPage() {
   if (isLoading) return <LoadingState label="Loading Interview Tool Kit" />;
   if (isError || !toolkit) return <ErrorState error={(error as Error)?.message} retry={() => refetch()} />;
 
+  const modules = toolkit.modules || [];
+  const ungroupedDays = toolkit.days.filter((d) => !d.module_id);
+
+  const openAddDayModal = (moduleId = '') => {
+    setSelectedModuleId(moduleId);
+    setDayNumber((toolkit.days?.length || 0) + 1);
+    setDayTitle('');
+    setDayDesc('');
+    setConceptUrl('');
+    setKnowledgeUrl('');
+    setRevisionUrl('');
+    setCustomDraftItems([]);
+    setDayError('');
+    setAddDayOpen(true);
+  };
+
+  const toggleExpandModule = (moduleId: string) => {
+    setExpandedModules((prev) => ({ ...prev, [moduleId]: prev[moduleId] === false }));
+  };
+
+  const collapseOrExpandAllModules = (expand: boolean) => {
+    const next: Record<string, boolean> = {};
+    modules.forEach((m) => {
+      next[m.id] = expand;
+    });
+    setExpandedModules(next);
+  };
+
+  const renderDayCard = (day: InterviewToolkitDay) => (
+    <div
+      key={day.id}
+      className={`panel rounded-2xl border p-5 space-y-4 ${
+        day.unlocked
+          ? 'bg-white border-[#e2e8f0]'
+          : 'bg-[#f8fafc] border-[#e2e8f0] opacity-80'
+      }`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#f1f5f9] pb-3">
+        <div className="flex items-center gap-3">
+          <div
+            className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold ${
+              day.completed
+                ? 'bg-emerald-100 text-emerald-700'
+                : day.unlocked
+                ? 'bg-[#0056d2] text-white'
+                : 'bg-slate-200 text-slate-500'
+            }`}
+          >
+            {day.completed ? <CheckCircle2 size={16} /> : `D${day.day_number}`}
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-[#0f172a]">
+              Day {day.day_number}: {day.title}
+            </h3>
+            {day.description && (
+              <p className="text-xs text-[#64748b] mt-0.5">{day.description}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {isAdmin ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setAddItemDayId(day.id);
+                  setNewItemType('custom');
+                  setNewItemTitle('');
+                  setNewItemUrl('');
+                  setNewItemNotes('');
+                }}
+                className="btn btn-soft text-xs font-semibold flex items-center gap-1 text-[#0056d2]"
+              >
+                <Plus size={13} /> Add Item
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (confirm(`Delete Day ${day.day_number}?`)) {
+                    deleteDayMutation.mutate(day.id);
+                  }
+                }}
+                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+              >
+                <Trash2 size={15} />
+              </button>
+            </>
+          ) : !day.unlocked ? (
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200">
+              <Lock size={13} /> Complete Day {day.day_number - 1} to Unlock
+            </span>
+          ) : day.completed ? (
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200">
+              <CheckCircle2 size={14} /> Completed
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={completeDayMutation.isPending}
+              onClick={() => completeDayMutation.mutate(day.id)}
+              className="btn text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl flex items-center gap-1.5"
+            >
+              <CheckCircle2 size={14} />
+              {completeDayMutation.isPending ? 'Completing...' : `Complete Day ${day.day_number}`}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Day Items */}
+      {!day.unlocked && !isAdmin ? (
+        <div className="py-4 text-center text-xs text-[#64748b]">
+          This day is locked. Click <strong>Complete Day {day.day_number - 1}</strong> above to unlock these concept links.
+        </div>
+      ) : day.items.length === 0 ? (
+        <div className="py-3 text-xs text-[#64748b]">No links added for this day yet.</div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {day.items.map((item: InterviewToolkitItem) => {
+            const meta = itemBadge(item.item_type);
+            const IconComp = meta.icon;
+            return (
+              <div
+                key={item.id}
+                className="p-3.5 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.color}`}>
+                      <IconComp size={11} /> {meta.label}
+                    </span>
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => deleteItemMutation.mutate(item.id)}
+                        className="p-1 text-slate-400 hover:text-rose-600 rounded"
+                        title="Delete item"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                  </div>
+                  <div className="text-xs font-bold text-[#0f172a]">{item.title}</div>
+                  {item.notes && (
+                    <p className="text-[11px] text-[#64748b]">{item.notes}</p>
+                  )}
+                </div>
+
+                {item.url && (
+                  <a
+                    href={safeHref(item.url)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-white bg-[#0056d2] hover:bg-[#0044a8] py-2 px-3 rounded-lg transition"
+                  >
+                    <ExternalLink size={12} /> Open Link
+                  </a>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="space-y-6 max-w-5xl mx-auto pb-12">
       <div>
@@ -174,7 +377,7 @@ export function InterviewToolkitDetailPage() {
         description={toolkit.description || 'Day-by-day concepts, knowledge checks, and quick revision links.'}
         action={
           isAdmin ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -188,16 +391,18 @@ export function InterviewToolkitDetailPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setDayNumber((toolkit.days?.length || 0) + 1);
-                  setDayTitle('');
-                  setDayDesc('');
-                  setConceptUrl('');
-                  setKnowledgeUrl('');
-                  setRevisionUrl('');
-                  setCustomDraftItems([]);
-                  setDayError('');
-                  setAddDayOpen(true);
+                  setModuleName('');
+                  setModuleDesc('');
+                  setModuleError('');
+                  setAddModuleOpen(true);
                 }}
+                className="btn btn-soft text-xs font-bold flex items-center gap-1.5 text-[#0f172a] border-[#cbd5e1]"
+              >
+                <Layers size={14} /> Add Module
+              </button>
+              <button
+                type="button"
+                onClick={() => openAddDayModal()}
                 className="btn text-xs font-bold bg-[#0056d2] hover:bg-[#0044a8] text-white flex items-center gap-1.5"
               >
                 <Plus size={14} /> Add Day
@@ -211,155 +416,211 @@ export function InterviewToolkitDetailPage() {
         }
       />
 
-      {toolkit.days.length === 0 ? (
+      {modules.length === 0 && toolkit.days.length === 0 ? (
         <div className="panel p-8 bg-white border border-[#e2e8f0] rounded-2xl">
           <EmptyState
-            title="No days added yet"
-            detail={isAdmin ? 'Click "+ Add Day" above to add Day 1 with Interactive Concept Explorer, Knowledge Check, Quick Revision & Interview Prep, or custom links.' : 'Days will appear here once published.'}
+            title="No modules or days added yet"
+            detail={
+              isAdmin
+                ? 'Click "+ Add Module" to organize your toolkit into modules (just like courses), or click "+ Add Day" to add Day 1 directly.'
+                : 'Modules and days will appear here once published.'
+            }
             icon={Compass}
           />
         </div>
       ) : (
-        <div className="space-y-4">
-          {toolkit.days.map((day) => (
-            <div
-              key={day.id}
-              className={`panel rounded-2xl border p-5 space-y-4 ${
-                day.unlocked
-                  ? 'bg-white border-[#e2e8f0]'
-                  : 'bg-[#f8fafc] border-[#e2e8f0] opacity-80'
-              }`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#f1f5f9] pb-3">
-                <div className="flex items-center gap-3">
-                  <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold ${
-                      day.completed
-                        ? 'bg-emerald-100 text-emerald-700'
-                        : day.unlocked
-                        ? 'bg-[#0056d2] text-white'
-                        : 'bg-slate-200 text-slate-500'
-                    }`}
-                  >
-                    {day.completed ? <CheckCircle2 size={16} /> : `D${day.day_number}`}
-                  </div>
-                  <div>
-                    <h3 className="text-sm font-bold text-[#0f172a]">
-                      Day {day.day_number}: {day.title}
-                    </h3>
-                    {day.description && (
-                      <p className="text-xs text-[#64748b] mt-0.5">{day.description}</p>
-                    )}
-                  </div>
-                </div>
+        <div className="space-y-6">
+          {modules.length > 0 && (
+            <div className="flex items-center justify-between px-1">
+              <span className="text-xs font-semibold text-[#64748b]">
+                {modules.length} Module{modules.length === 1 ? '' : 's'}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => collapseOrExpandAllModules(false)}
+                  className="text-xs font-semibold text-[#475569] hover:text-[#1e293b] bg-white hover:bg-slate-50 px-2.5 py-1 rounded-md border border-slate-200 transition flex items-center gap-1"
+                >
+                  <ChevronUp size={13} /> Hide All Modules
+                </button>
+                <button
+                  type="button"
+                  onClick={() => collapseOrExpandAllModules(true)}
+                  className="text-xs font-semibold text-[#0056d2] hover:bg-[#eff6ff] bg-white px-2.5 py-1 rounded-md border border-slate-200 transition flex items-center gap-1"
+                >
+                  <ChevronDown size={13} /> Show All Modules
+                </button>
+              </div>
+            </div>
+          )}
 
-                <div className="flex items-center gap-2">
-                  {isAdmin ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddItemDayId(day.id);
-                          setNewItemType('custom');
-                          setNewItemTitle('');
-                          setNewItemUrl('');
-                          setNewItemNotes('');
-                        }}
-                        className="btn btn-soft text-xs font-semibold flex items-center gap-1 text-[#0056d2]"
-                      >
-                        <Plus size={13} /> Add Item
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (confirm(`Delete Day ${day.day_number}?`)) {
-                            deleteDayMutation.mutate(day.id);
-                          }
-                        }}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </>
-                  ) : !day.unlocked ? (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200">
-                      <Lock size={13} /> Complete Day {day.day_number - 1} to Unlock
-                    </span>
-                  ) : day.completed ? (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 px-3 py-1.5 rounded-xl border border-emerald-200">
-                      <CheckCircle2 size={14} /> Completed
-                    </span>
-                  ) : (
+          {modules.map((mod) => {
+            const isModuleExpanded = expandedModules[mod.id] !== false;
+            return (
+              <div key={mod.id} className="space-y-4">
+                {/* Module Header */}
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white border border-[#e2e8f0] shadow-2xs">
+                  <button
+                    type="button"
+                    onClick={() => toggleExpandModule(mod.id)}
+                    className="flex items-center gap-2 text-left flex-1 cursor-pointer group"
+                    title={isModuleExpanded ? 'Hide Module Days' : 'Show Module Days'}
+                  >
+                    {isModuleExpanded ? (
+                      <ChevronUp size={16} className="text-[#475569] group-hover:text-[#0056d2] shrink-0" />
+                    ) : (
+                      <ChevronDown size={16} className="text-[#475569] group-hover:text-[#0056d2] shrink-0" />
+                    )}
+                    <div>
+                      <h3 className="text-sm font-bold text-[#334155] group-hover:text-[#0056d2] uppercase tracking-wider transition">
+                        {mod.name} ({mod.days?.length || 0} {mod.days?.length === 1 ? 'Day' : 'Days'})
+                      </h3>
+                      {mod.description && (
+                        <p className="text-[11px] text-[#64748b] mt-0.5">{mod.description}</p>
+                      )}
+                    </div>
+                  </button>
+                  <div className="flex items-center gap-3">
+                    {isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExpandedModules((prev) => ({ ...prev, [mod.id]: true }));
+                            openAddDayModal(mod.id);
+                          }}
+                          className="text-xs font-semibold text-[#0056d2] hover:underline flex items-center gap-1"
+                        >
+                          <Plus size={13} /> Add Day
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (
+                              confirm(
+                                `Are you sure you want to delete the module "${mod.name}" and all its days? This cannot be undone.`
+                              )
+                            ) {
+                              deleteModuleMutation.mutate(mod.id);
+                            }
+                          }}
+                          className="text-xs font-semibold text-rose-600 hover:text-rose-700 hover:underline flex items-center gap-1"
+                          title="Delete Module"
+                        >
+                          <Trash2 size={13} /> Delete Module
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
-                      disabled={completeDayMutation.isPending}
-                      onClick={() => completeDayMutation.mutate(day.id)}
-                      className="btn text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl flex items-center gap-1.5"
+                      onClick={() => toggleExpandModule(mod.id)}
+                      className="p-1.5 text-[#475569] hover:text-[#1e293b] hover:bg-[#f1f5f9] rounded-md transition flex items-center gap-1 text-xs font-semibold"
                     >
-                      <CheckCircle2 size={14} />
-                      {completeDayMutation.isPending ? 'Completing...' : `Complete Day ${day.day_number}`}
+                      <span>{isModuleExpanded ? 'Hide' : 'Show'}</span>
+                      {isModuleExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                     </button>
-                  )}
+                  </div>
                 </div>
-              </div>
 
-              {/* Day Items */}
-              {!day.unlocked && !isAdmin ? (
-                <div className="py-4 text-center text-xs text-[#64748b]">
-                  This day is locked. Click <strong>Complete Day {day.day_number - 1}</strong> above to unlock these concept links.
-                </div>
-              ) : day.items.length === 0 ? (
-                <div className="py-3 text-xs text-[#64748b]">No links added for this day yet.</div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {day.items.map((item: InterviewToolkitItem) => {
-                    const meta = itemBadge(item.item_type);
-                    const IconComp = meta.icon;
-                    return (
-                      <div
-                        key={item.id}
-                        className="p-3.5 rounded-xl border border-[#e2e8f0] bg-[#f8fafc] flex flex-col justify-between gap-3"
-                      >
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${meta.color}`}>
-                              <IconComp size={11} /> {meta.label}
-                            </span>
-                            {isAdmin && (
-                              <button
-                                type="button"
-                                onClick={() => deleteItemMutation.mutate(item.id)}
-                                className="p-1 text-slate-400 hover:text-rose-600 rounded"
-                                title="Delete item"
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            )}
-                          </div>
-                          <div className="text-xs font-bold text-[#0f172a]">{item.title}</div>
-                          {item.notes && (
-                            <p className="text-[11px] text-[#64748b]">{item.notes}</p>
-                          )}
-                        </div>
-
-                        {item.url && (
-                          <a
-                            href={safeHref(item.url)}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-white bg-[#0056d2] hover:bg-[#0044a8] py-2 px-3 rounded-lg transition"
+                {isModuleExpanded && (
+                  <div className="space-y-4">
+                    {mod.days && mod.days.length > 0 ? (
+                      mod.days.map((day) => renderDayCard(day))
+                    ) : (
+                      <div className="panel p-6 bg-white border border-dashed border-[#cbd5e1] rounded-2xl text-center text-xs text-[#64748b]">
+                        No days added to this module yet.
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => openAddDayModal(mod.id)}
+                            className="ml-2 font-semibold text-[#0056d2] hover:underline"
                           >
-                            <ExternalLink size={12} /> Open Link
-                          </a>
+                            + Add Day to {mod.name}
+                          </button>
                         )}
                       </div>
-                    );
-                  })}
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          {ungroupedDays.length > 0 && (
+            <div className="space-y-4">
+              {modules.length > 0 && (
+                <div className="px-1 text-xs font-bold text-[#64748b] uppercase tracking-wider">
+                  Standalone Days
                 </div>
               )}
+              {ungroupedDays.map((day) => renderDayCard(day))}
             </div>
-          ))}
+          )}
         </div>
+      )}
+
+      {/* ADMIN: ADD MODULE MODAL */}
+      {addModuleOpen && (
+        <Modal title="Add Module" onClose={() => setAddModuleOpen(false)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setModuleError('');
+              if (!moduleName.trim()) {
+                setModuleError('Please enter a module name.');
+                return;
+              }
+              addModuleMutation.mutate({
+                name: moduleName.trim(),
+                description: moduleDesc.trim() || null,
+              });
+            }}
+            className="space-y-4 text-xs"
+          >
+            {moduleError && (
+              <div className="rounded-lg bg-[#faecea] p-2.5 text-xs font-medium text-[#b8483d] border border-[#f5c4be]">
+                {moduleError}
+              </div>
+            )}
+            <div>
+              <label className="mb-1 block font-semibold text-[#334155]">Module Name *</label>
+              <input
+                type="text"
+                required
+                value={moduleName}
+                onChange={(e) => setModuleName(e.target.value)}
+                placeholder="e.g. Module 1: LLM Foundations & Prompt Engineering"
+                className="field text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold text-[#334155]">Module Description (Optional)</label>
+              <textarea
+                rows={3}
+                value={moduleDesc}
+                onChange={(e) => setModuleDesc(e.target.value)}
+                placeholder="Description of concepts and skills covered in this module…"
+                className="field text-xs"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setAddModuleOpen(false)}
+                className="btn btn-soft text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={addModuleMutation.isPending}
+                className="btn text-xs font-bold bg-[#0056d2] hover:bg-[#0044a8] text-white"
+              >
+                {addModuleMutation.isPending ? 'Creating…' : 'Create Module'}
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       {/* ADMIN: ADD DAY MODAL */}
@@ -407,6 +668,7 @@ export function InterviewToolkitDetailPage() {
 
               addDayMutation.mutate({
                 day_number: dayNumber,
+                module_id: selectedModuleId || null,
                 title: dayTitle.trim(),
                 description: dayDesc.trim() || null,
                 published: true,
@@ -418,6 +680,24 @@ export function InterviewToolkitDetailPage() {
             {dayError && (
               <div className="rounded-lg bg-[#faecea] p-2.5 text-xs font-medium text-[#b8483d] border border-[#f5c4be]">
                 {dayError}
+              </div>
+            )}
+
+            {modules.length > 0 && (
+              <div>
+                <label className="mb-1 block font-semibold text-[#334155]">Module (Optional)</label>
+                <select
+                  value={selectedModuleId}
+                  onChange={(e) => setSelectedModuleId(e.target.value)}
+                  className="field text-xs bg-white"
+                >
+                  <option value="">Standalone (No Module)</option>
+                  {modules.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
 

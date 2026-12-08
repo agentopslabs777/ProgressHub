@@ -620,6 +620,7 @@ export interface InterviewToolkitItem {
 export interface InterviewToolkitDay {
   id: string;
   toolkit_id: string;
+  module_id?: string | null;
   day_number: number;
   title: string;
   description: string | null;
@@ -627,6 +628,15 @@ export interface InterviewToolkitDay {
   completed: boolean;
   unlocked: boolean;
   items: InterviewToolkitItem[];
+}
+
+export interface InterviewToolkitModule {
+  id: string;
+  toolkit_id: string;
+  name: string;
+  description: string | null;
+  order_index: number;
+  days: InterviewToolkitDay[];
 }
 
 export interface AssignedToolkitStudent {
@@ -647,6 +657,7 @@ export interface InterviewToolkit {
   progress: number;
   assigned_count?: number;
   assigned_students?: AssignedToolkitStudent[];
+  modules?: InterviewToolkitModule[];
   days: InterviewToolkitDay[];
 }
 
@@ -667,10 +678,31 @@ export const interviewToolkitsApi = {
     request<{ status: string; id: string }>(`/interview-toolkits/${toolkitId}`, {
       method: 'DELETE',
     }),
+  addModule: (
+    toolkitId: string,
+    data: { name: string; description?: string | null; order_index?: number }
+  ) =>
+    request<InterviewToolkit>(`/interview-toolkits/${toolkitId}/modules`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateModule: (
+    moduleId: string,
+    data: { name?: string; description?: string | null; order_index?: number }
+  ) =>
+    request<InterviewToolkit>(`/interview-toolkit-modules/${moduleId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  deleteModule: (moduleId: string) =>
+    request<{ status: string; id: string }>(`/interview-toolkit-modules/${moduleId}`, {
+      method: 'DELETE',
+    }),
   addDay: (
     toolkitId: string,
     data: {
       day_number?: number;
+      module_id?: string | null;
       title: string;
       description?: string | null;
       published?: boolean;

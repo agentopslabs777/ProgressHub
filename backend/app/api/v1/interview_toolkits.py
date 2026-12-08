@@ -11,6 +11,7 @@ from backend.app.models.models import (
     InterviewToolkitDay,
     InterviewToolkitDayCompletion,
     InterviewToolkitItem,
+    InterviewToolkitModule,
     User,
 )
 from backend.app.permissions.permissions import get_current_user, log_audit, require_admin
@@ -26,8 +27,21 @@ class ToolkitItemInput(BaseModel):
     display_order: Optional[int] = None
 
 
+class ToolkitModuleCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    description: Optional[str] = None
+    order_index: Optional[int] = None
+
+
+class ToolkitModuleUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    order_index: Optional[int] = None
+
+
 class ToolkitDayCreate(BaseModel):
     day_number: Optional[int] = None
+    module_id: Optional[str] = None
     title: str = Field(..., min_length=1, max_length=255)
     description: Optional[str] = None
     published: bool = True
@@ -71,16 +85,26 @@ def _serialize_toolkit_detail(
 ) -> dict:
     days_out = []
     prev_completed = True
-    sorted_days = sorted(tk.days, key=lambda d: d.day_number)
+    module_order_map = {m.id: m.order_index for m in tk.modules}
+    sorted_days = sorted(
+        tk.days,
+        key=lambda d: (
+            module_order_map.get(d.module_id, 10**9) if d.module_id else 10**9,
+            d.day_number,
+            d.created_at,
+        ),
+    )
     if is_student:
         sorted_days = [d for d in sorted_days if d.published]
 
+    day_dict_by_id = {}
     for idx, day in enumerate(sorted_days):
         is_completed = day.id in completed_day_ids
         is_unlocked = True if (not is_student or idx == 0 or prev_completed) else False
-        days_out.append({
+        day_payload = {
             "id": day.id,
             "toolkit_id": day.toolkit_id,
+            "module_id": day.module_id,
             "day_number": day.day_number,
             "title": day.title,
             "description": day.description,
@@ -88,8 +112,27 @@ def _serialize_toolkit_detail(
             "completed": is_completed,
             "unlocked": is_unlocked,
             "items": [_serialize_item(it) for it in sorted(day.items, key=lambda i: i.display_order)],
-        })
+        }
+        days_out.append(day_payload)
+        day_dict_by_id[day.id] = day_payload
         prev_completed = is_completed
+
+    sorted_modules = sorted(tk.modules, key=lambda m: (m.order_index, m.created_at))
+    modules_out = [
+        {
+            "id": m.id,
+            "toolkit_id": m.toolkit_id,
+            "name": m.name,
+            "description": m.description,
+            "order_index": m.order_index,
+            "days": [
+                day_dict_by_id[d.id]
+                for d in sorted(m.days, key=lambda d: (d.day_number, d.created_at))
+                if d.id in day_dict_by_id
+            ],
+        }
+        for m in sorted_modules
+    ]
 
     total_days = len(days_out)
     completed_days = sum(1 for d in days_out if d["completed"])
@@ -104,6 +147,7 @@ def _serialize_toolkit_detail(
         "progress": round((completed_days / total_days) * 100) if total_days > 0 else 0,
         "assigned_count": assigned_count if assigned_count is not None else (len(assigned_students) if assigned_students is not None else 0),
         "assigned_students": assigned_students if assigned_students is not None else [],
+        "modules": modules_out,
         "days": days_out,
     }
 
@@ -288,6 +332,68 @@ def delete_interview_toolkit(
     return {"status": "deleted", "id": toolkit_id}
 
 
+@router.post("/interview-toolkits/{toolkit_id}/modules", status_code=201)
+def add_toolkit_module(
+    toolkit_id: str,
+    data: ToolkitModuleCreate,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    tk = db.query(InterviewToolkit).filter(InterviewToolkit.id == toolkit_id).first()
+    if not tk:
+        raise HTTPException(status_code=404, detail="Interview Tool Kit not found")
+
+    order_index = data.order_index
+    if order_index is None:
+        order_index = len(tk.modules) + 1
+
+    module = InterviewToolkitModule(
+        toolkit_id=tk.id,
+        name=data.name.strip(),
+        description=data.description.strip() if data.description else None,
+        order_index=order_index,
+    )
+    db.add(module)
+    db.commit()
+    db.refresh(tk)
+    return _serialize_toolkit_detail(tk, set(), False)
+
+
+@router.patch("/interview-toolkit-modules/{module_id}")
+def update_toolkit_module(
+    module_id: str,
+    data: ToolkitModuleUpdate,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    module = db.query(InterviewToolkitModule).filter(InterviewToolkitModule.id == module_id).first()
+    if not module:
+        raise HTTPException(status_code=404, detail="Module not found")
+    if data.name is not None:
+        module.name = data.name.strip()
+    if data.description is not None:
+        module.description = data.description.strip() if data.description else None
+    if data.order_index is not None:
+        module.order_index = data.order_index
+    db.commit()
+    tk = db.query(InterviewToolkit).filter(InterviewToolkit.id == module.toolkit_id).first()
+    return _serialize_toolkit_detail(tk, set(), False)
+
+
+@router.delete("/interview-toolkit-modules/{module_id}")
+def delete_toolkit_module(
+    module_id: str,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    module = db.query(InterviewToolkitModule).filter(InterviewToolkitModule.id == module_id).first()
+    if not module:
+        raise HTTPException(status_code=404, detail="Module not found")
+    db.delete(module)
+    db.commit()
+    return {"status": "deleted", "id": module_id}
+
+
 @router.post("/interview-toolkits/{toolkit_id}/days", status_code=201)
 def add_toolkit_day(
     toolkit_id: str,
@@ -299,12 +405,25 @@ def add_toolkit_day(
     if not tk:
         raise HTTPException(status_code=404, detail="Interview Tool Kit not found")
 
+    if data.module_id:
+        module = (
+            db.query(InterviewToolkitModule)
+            .filter(
+                InterviewToolkitModule.id == data.module_id,
+                InterviewToolkitModule.toolkit_id == tk.id,
+            )
+            .first()
+        )
+        if not module:
+            raise HTTPException(status_code=404, detail="Module not found in this Interview Tool Kit")
+
     day_num = data.day_number
     if day_num is None:
         day_num = len(tk.days) + 1
 
     day = InterviewToolkitDay(
         toolkit_id=tk.id,
+        module_id=data.module_id,
         day_number=day_num,
         title=data.title.strip(),
         description=data.description.strip() if data.description else None,

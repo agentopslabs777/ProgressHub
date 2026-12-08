@@ -684,9 +684,34 @@ class InterviewToolkit(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
 
+    modules = relationship(
+        "InterviewToolkitModule",
+        back_populates="toolkit",
+        cascade="all, delete-orphan",
+        order_by="InterviewToolkitModule.order_index",
+    )
     days = relationship(
         "InterviewToolkitDay",
         back_populates="toolkit",
+        cascade="all, delete-orphan",
+        order_by="InterviewToolkitDay.day_number",
+    )
+
+
+class InterviewToolkitModule(Base):
+    __tablename__ = "interview_toolkit_modules"
+
+    id = Column(String(36), primary_key=True, default=gen_uuid)
+    toolkit_id = Column(String(36), ForeignKey("interview_toolkits.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    order_index = Column(Integer, default=1, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    toolkit = relationship("InterviewToolkit", back_populates="modules")
+    days = relationship(
+        "InterviewToolkitDay",
+        back_populates="module",
         cascade="all, delete-orphan",
         order_by="InterviewToolkitDay.day_number",
     )
@@ -697,6 +722,7 @@ class InterviewToolkitDay(Base):
 
     id = Column(String(36), primary_key=True, default=gen_uuid)
     toolkit_id = Column(String(36), ForeignKey("interview_toolkits.id", ondelete="CASCADE"), nullable=False, index=True)
+    module_id = Column(String(36), ForeignKey("interview_toolkit_modules.id", ondelete="CASCADE"), nullable=True, index=True)
     day_number = Column(Integer, nullable=False)
     title = Column(String(255), nullable=False)
     description = Column(Text, nullable=True)
@@ -704,6 +730,7 @@ class InterviewToolkitDay(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     toolkit = relationship("InterviewToolkit", back_populates="days")
+    module = relationship("InterviewToolkitModule", back_populates="days")
     items = relationship(
         "InterviewToolkitItem",
         back_populates="day",

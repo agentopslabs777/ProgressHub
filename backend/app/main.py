@@ -100,6 +100,12 @@ def init_db():
                 if "reviewed_at" not in cas_cols:
                     conn.execute(text("ALTER TABLE checklist_assignment_submissions ADD COLUMN reviewed_at TIMESTAMP"))
 
+            # Check interview_toolkit_days table
+            if "interview_toolkit_days" in insp.get_table_names():
+                itd_cols = [c["name"] for c in insp.get_columns("interview_toolkit_days")]
+                if "module_id" not in itd_cols:
+                    conn.execute(text("ALTER TABLE interview_toolkit_days ADD COLUMN module_id VARCHAR(36)"))
+
             conn.commit()
     except Exception as e:
         print("Database migration notice:", e)
