@@ -84,7 +84,7 @@ def _serialize_toolkit_detail(
     assigned_count: Optional[int] = None,
 ) -> dict:
     days_out = []
-    prev_completed = True
+    prev_completed_by_group: dict = {}
     module_order_map = {m.id: m.order_index for m in tk.modules}
     sorted_days = sorted(
         tk.days,
@@ -98,9 +98,11 @@ def _serialize_toolkit_detail(
         sorted_days = [d for d in sorted_days if d.published]
 
     day_dict_by_id = {}
-    for idx, day in enumerate(sorted_days):
+    for day in sorted_days:
+        group_key = day.module_id
+        prev_completed = prev_completed_by_group.get(group_key, True)
         is_completed = day.id in completed_day_ids
-        is_unlocked = True if (not is_student or idx == 0 or prev_completed) else False
+        is_unlocked = True if (not is_student or prev_completed) else False
         day_payload = {
             "id": day.id,
             "toolkit_id": day.toolkit_id,
@@ -115,7 +117,7 @@ def _serialize_toolkit_detail(
         }
         days_out.append(day_payload)
         day_dict_by_id[day.id] = day_payload
-        prev_completed = is_completed
+        prev_completed_by_group[group_key] = is_completed
 
     sorted_modules = sorted(tk.modules, key=lambda m: (m.order_index, m.created_at))
     modules_out = [
@@ -552,25 +554,28 @@ def complete_toolkit_day(
     if not assigned:
         raise HTTPException(status_code=403, detail="This Interview Tool Kit has not been assigned to you.")
 
-    # Enforce sequential day unlock: previous published day must be completed first
-    published_days = sorted([d for d in tk.days if d.published], key=lambda d: d.day_number)
-    day_ids = [d.id for d in published_days]
+    # Enforce sequential day unlock within the same module (or standalone group)
+    module_published_days = sorted(
+        [d for d in tk.days if d.published and d.module_id == day.module_id],
+        key=lambda d: (d.day_number, d.created_at),
+    )
+    all_day_ids = [d.id for d in tk.days]
     completed_day_ids = {
         c.day_id
         for c in db.query(InterviewToolkitDayCompletion)
         .filter(
             InterviewToolkitDayCompletion.student_id == current_user.id,
-            InterviewToolkitDayCompletion.day_id.in_(day_ids),
+            InterviewToolkitDayCompletion.day_id.in_(all_day_ids),
         )
         .all()
     }
 
-    for idx, d in enumerate(published_days):
+    for idx, d in enumerate(module_published_days):
         if d.id == day.id:
-            if idx > 0 and published_days[idx - 1].id not in completed_day_ids:
+            if idx > 0 and module_published_days[idx - 1].id not in completed_day_ids:
                 raise HTTPException(
                     status_code=403,
-                    detail="Please complete the previous day first to unlock this day.",
+                    detail="Please complete the previous day in this module first to unlock this day.",
                 )
             break
 

@@ -151,11 +151,16 @@ def test_interview_toolkit_day_wise_unlock_and_custom_items():
     mod_day_res = client.post(
         f"/api/v1/interview-toolkits/{tk_id}/days",
         headers=admin_headers,
-        json={"module_id": mod_id, "day_number": 3, "title": "Trees & Graphs"},
+        json={"module_id": mod_id, "day_number": 1, "title": "Trees & Graphs"},
     )
     assert mod_day_res.status_code == 201
     assert len(mod_day_res.json()["modules"][0]["days"]) == 1
     assert mod_day_res.json()["modules"][0]["days"][0]["module_id"] == mod_id
+
+    # Student should see Day 1 of this module unlocked independently of standalone days
+    st_mod_get = client.get(f"/api/v1/interview-toolkits/{tk_id}", headers=student_headers)
+    assert st_mod_get.status_code == 200
+    assert st_mod_get.json()["modules"][0]["days"][0]["unlocked"] is True
 
     mod_patch = client.patch(
         f"/api/v1/interview-toolkit-modules/{mod_id}",
