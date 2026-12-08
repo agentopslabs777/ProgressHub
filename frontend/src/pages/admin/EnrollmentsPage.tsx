@@ -4,7 +4,7 @@ import {
   Plus, UserCheck, ShieldX, UserCog, ClipboardList, Search,
   Filter, CheckCircle2, AlertCircle, X, Users, BookOpen
 } from 'lucide-react';
-import { enrollmentsApi, studentsApi, programsApi, employeesApi } from '@/services/api';
+import { enrollmentsApi, studentsApi, programsApi, employeesApi, interviewToolkitsApi } from '@/services/api';
 import { PageTitle, StatusBadge, EmptyState, LoadingState, ErrorState, Modal, ConfirmModal } from '@/components/common/UIComponents';
 
 export function EnrollmentsPage() {
@@ -42,6 +42,23 @@ export function EnrollmentsPage() {
   const { data: employees = [] } = useQuery({
     queryKey: ['employees'],
     queryFn: () => employeesApi.list()
+  });
+
+  const { data: interviewToolkits = [] } = useQuery({
+    queryKey: ['interview_toolkits'],
+    queryFn: interviewToolkitsApi.list
+  });
+
+  const assignToolkitMutation = useMutation({
+    mutationFn: ({ toolkitId, studentId }: { toolkitId: string; studentId: string }) =>
+      interviewToolkitsApi.assignStudents(toolkitId, [studentId]),
+    onSuccess: (_res, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['interview_toolkits'] });
+      queryClient.invalidateQueries({ queryKey: ['interview_toolkit', vars.toolkitId] });
+      setCreateOpen(false);
+      resetForm();
+    },
+    onError: (err: any) => setFormError(err.message || 'Failed to assign Interview Tool Kit')
   });
 
   const createMutation = useMutation({
@@ -324,9 +341,12 @@ export function EnrollmentsPage() {
       </div>
 
       {/* Enroll Student Modal Panel */}
-      {createOpen && (
+      {createOpen && (() => {
+        const isToolkitSelected = programId.startsWith('toolkit:');
+        const isSubmitting = createMutation.isPending || assignToolkitMutation.isPending;
+        return (
         <Modal
-          title="Enroll Student in Program"
+          title={isToolkitSelected ? 'Assign Student to Interview Tool Kit' : 'Enroll Student in Program'}
           onClose={() => setCreateOpen(false)}
           maxWidth="max-w-md"
         >
@@ -339,11 +359,18 @@ export function EnrollmentsPage() {
             onSubmit={(e) => {
               e.preventDefault();
               setFormError('');
-              createMutation.mutate({
-                student_id: studentId,
-                program_id: programId,
-                employee_id: employeeId || null
-              });
+              if (isToolkitSelected) {
+                assignToolkitMutation.mutate({
+                  toolkitId: programId.replace('toolkit:', ''),
+                  studentId
+                });
+              } else {
+                createMutation.mutate({
+                  student_id: studentId,
+                  program_id: programId,
+                  employee_id: employeeId || null
+                });
+              }
             }}
             className="space-y-4 pt-1"
           >
@@ -368,7 +395,7 @@ export function EnrollmentsPage() {
 
             <div>
               <label className="mb-1 block text-xs font-bold text-[#374c41]">
-                Select Program <span className="text-red-500">*</span>
+                Select Program / Interview Tool Kit <span className="text-red-500">*</span>
               </label>
               <select
                 required
@@ -376,36 +403,55 @@ export function EnrollmentsPage() {
                 onChange={(e) => setProgramId(e.target.value)}
                 className="field text-xs py-2"
               >
-                <option value="">Choose a program…</option>
-                {(programs || []).map((p: any) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.code}) · {p.status}
-                  </option>
-                ))}
+                <option value="">Choose a program or interview tool kit…</option>
+                {(programs || []).length > 0 && (
+                  <optgroup label="Programs">
+                    {(programs || []).map((p: any) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.code}) · {p.status}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {(interviewToolkits || []).length > 0 && (
+                  <optgroup label="Interview Tool Kits">
+                    {(interviewToolkits || []).map((tk: any) => (
+                      <option key={tk.id} value={`toolkit:${tk.id}`}>
+                        {tk.title} (Tool Kit) · {tk.status}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-bold text-[#374c41]">
-                Assign Supporting Teacher <span className="text-red-500">* (Compulsory)</span>
-              </label>
-              <select
-                required
-                value={employeeId}
-                onChange={(e) => setEmployeeId(e.target.value)}
-                className="field text-xs py-2 border-[#8db59d] bg-[#f9fcf9] font-medium"
-              >
-                <option value="">Choose an assigned supporting teacher (Required)…</option>
-                {(employees || []).map((emp: any) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.fullName || emp.full_name} ({emp.designation || 'Instructor'})
-                  </option>
-                ))}
-              </select>
-              <p className="mt-1 text-[11px] text-[#55695f]">
-                Every student enrollment must have a dedicated supporting teacher assigned to verify assignments and award points.
+            {!isToolkitSelected ? (
+              <div>
+                <label className="mb-1 block text-xs font-bold text-[#374c41]">
+                  Assign Supporting Teacher <span className="text-red-500">* (Compulsory)</span>
+                </label>
+                <select
+                  required
+                  value={employeeId}
+                  onChange={(e) => setEmployeeId(e.target.value)}
+                  className="field text-xs py-2 border-[#8db59d] bg-[#f9fcf9] font-medium"
+                >
+                  <option value="">Choose an assigned supporting teacher (Required)…</option>
+                  {(employees || []).map((emp: any) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.fullName || emp.full_name} ({emp.designation || 'Instructor'})
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-[#55695f]">
+                  Every student enrollment must have a dedicated supporting teacher assigned to verify assignments and award points.
+                </p>
+              </div>
+            ) : (
+              <p className="rounded-lg bg-[#eff6ff] border border-[#bfdbfe] p-2.5 text-[11px] text-[#1e40af]">
+                Interview Tool Kits grant direct student access to day-by-day concepts and knowledge checks without requiring a supporting teacher.
               </p>
-            </div>
+            )}
 
             <div className="mt-6 flex justify-end gap-2 pt-3 border-t border-[#edf0ea]">
               <button
@@ -417,15 +463,22 @@ export function EnrollmentsPage() {
               </button>
               <button
                 type="submit"
-                disabled={createMutation.isPending || !studentId || !programId}
+                disabled={isSubmitting || !studentId || !programId}
                 className="btn btn-primary text-xs"
               >
-                {createMutation.isPending ? 'Enrolling…' : 'Enroll Student'}
+                {isSubmitting
+                  ? isToolkitSelected
+                    ? 'Assigning…'
+                    : 'Enrolling…'
+                  : isToolkitSelected
+                  ? 'Assign Tool Kit'
+                  : 'Enroll Student'}
               </button>
             </div>
           </form>
         </Modal>
-      )}
+        );
+      })()}
 
       {/* Assign Teacher Modal Panel */}
       {assignOpen && selectedEnrollment && (
