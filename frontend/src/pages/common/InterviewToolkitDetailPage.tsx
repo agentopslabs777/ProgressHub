@@ -86,6 +86,9 @@ export function InterviewToolkitDetailPage() {
   const [conceptUrl, setConceptUrl] = useState('');
   const [knowledgeUrl, setKnowledgeUrl] = useState('');
   const [revisionUrl, setRevisionUrl] = useState('');
+  const [enableConcept, setEnableConcept] = useState(false);
+  const [enableKnowledge, setEnableKnowledge] = useState(false);
+  const [enableRevision, setEnableRevision] = useState(false);
   const [customDraftItems, setCustomDraftItems] = useState<Array<{ title: string; url: string }>>([]);
   const [dayError, setDayError] = useState('');
 
@@ -156,6 +159,9 @@ export function InterviewToolkitDetailPage() {
       setConceptUrl('');
       setKnowledgeUrl('');
       setRevisionUrl('');
+      setEnableConcept(false);
+      setEnableKnowledge(false);
+      setEnableRevision(false);
       setCustomDraftItems([]);
       setDayError('');
     },
@@ -204,6 +210,9 @@ export function InterviewToolkitDetailPage() {
     setConceptUrl('');
     setKnowledgeUrl('');
     setRevisionUrl('');
+    setEnableConcept(false);
+    setEnableKnowledge(false);
+    setEnableRevision(false);
     setCustomDraftItems([]);
     setDayError('');
     setAddDayOpen(true);
@@ -635,21 +644,21 @@ export function InterviewToolkitDetailPage() {
                 return;
               }
               const items: Array<{ item_type: string; title: string; url?: string | null }> = [];
-              if (conceptUrl.trim()) {
+              if (enableConcept && conceptUrl.trim()) {
                 items.push({
                   item_type: 'concept_explorer',
                   title: 'Interactive Concept Explorer',
                   url: conceptUrl.trim(),
                 });
               }
-              if (knowledgeUrl.trim()) {
+              if (enableKnowledge && knowledgeUrl.trim()) {
                 items.push({
                   item_type: 'knowledge_check',
                   title: 'Knowledge Check',
                   url: knowledgeUrl.trim(),
                 });
               }
-              if (revisionUrl.trim()) {
+              if (enableRevision && revisionUrl.trim()) {
                 items.push({
                   item_type: 'quick_revision',
                   title: 'Quick Revision & Interview Prep',
@@ -737,37 +746,85 @@ export function InterviewToolkitDetailPage() {
               />
             </div>
 
-            <div className="space-y-3 p-3.5 rounded-xl bg-[#f8fafc] border border-[#e2e8f0]">
-              <div className="font-bold text-[#0f172a]">Preset Tool Kit Links (Optional)</div>
-              <div>
-                <label className="mb-1 block font-semibold text-sky-800">1. Interactive Concept Explorer URL</label>
-                <input
-                  type="text"
-                  value={conceptUrl}
-                  onChange={(e) => setConceptUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="field text-xs bg-white"
-                />
+            <div className="space-y-2.5">
+              <div className="font-bold text-[#0f172a]">Select Sections to Include</div>
+
+              <div className="p-3 bg-[#f8fafc] rounded-xl border border-[#e2e8f0] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-bold text-sky-800 flex items-center gap-1.5 text-xs">
+                    <Compass size={13} /> 1. Interactive Concept Explorer URL
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-semibold text-[#475569]">
+                    <input
+                      type="checkbox"
+                      checked={enableConcept}
+                      onChange={(e) => setEnableConcept(e.target.checked)}
+                      className="rounded text-[#0056d2]"
+                    />
+                    <span>Include</span>
+                  </label>
+                </div>
+                {enableConcept && (
+                  <input
+                    type="text"
+                    value={conceptUrl}
+                    onChange={(e) => setConceptUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="field text-xs bg-white"
+                  />
+                )}
               </div>
-              <div>
-                <label className="mb-1 block font-semibold text-violet-800">2. Knowledge Check URL</label>
-                <input
-                  type="text"
-                  value={knowledgeUrl}
-                  onChange={(e) => setKnowledgeUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="field text-xs bg-white"
-                />
+
+              <div className="p-3 bg-[#f8fafc] rounded-xl border border-[#e2e8f0] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-bold text-violet-800 flex items-center gap-1.5 text-xs">
+                    <HelpCircle size={13} /> 2. Knowledge Check URL
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-semibold text-[#475569]">
+                    <input
+                      type="checkbox"
+                      checked={enableKnowledge}
+                      onChange={(e) => setEnableKnowledge(e.target.checked)}
+                      className="rounded text-[#0056d2]"
+                    />
+                    <span>Include</span>
+                  </label>
+                </div>
+                {enableKnowledge && (
+                  <input
+                    type="text"
+                    value={knowledgeUrl}
+                    onChange={(e) => setKnowledgeUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="field text-xs bg-white"
+                  />
+                )}
               </div>
-              <div>
-                <label className="mb-1 block font-semibold text-amber-800">3. Quick Revision & Interview Prep URL</label>
-                <input
-                  type="text"
-                  value={revisionUrl}
-                  onChange={(e) => setRevisionUrl(e.target.value)}
-                  placeholder="https://..."
-                  className="field text-xs bg-white"
-                />
+
+              <div className="p-3 bg-[#f8fafc] rounded-xl border border-[#e2e8f0] space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="font-bold text-amber-800 flex items-center gap-1.5 text-xs">
+                    <Sparkles size={13} /> 3. Quick Revision & Interview Prep URL
+                  </label>
+                  <label className="flex items-center gap-1.5 cursor-pointer text-[11px] font-semibold text-[#475569]">
+                    <input
+                      type="checkbox"
+                      checked={enableRevision}
+                      onChange={(e) => setEnableRevision(e.target.checked)}
+                      className="rounded text-[#0056d2]"
+                    />
+                    <span>Include</span>
+                  </label>
+                </div>
+                {enableRevision && (
+                  <input
+                    type="text"
+                    value={revisionUrl}
+                    onChange={(e) => setRevisionUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="field text-xs bg-white"
+                  />
+                )}
               </div>
             </div>
 
