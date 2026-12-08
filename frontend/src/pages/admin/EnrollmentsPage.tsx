@@ -53,12 +53,24 @@ export function EnrollmentsPage() {
     mutationFn: ({ toolkitId, studentId }: { toolkitId: string; studentId: string }) =>
       interviewToolkitsApi.assignStudents(toolkitId, [studentId]),
     onSuccess: (_res, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['enrollments'] });
       queryClient.invalidateQueries({ queryKey: ['interview_toolkits'] });
       queryClient.invalidateQueries({ queryKey: ['interview_toolkit', vars.toolkitId] });
       setCreateOpen(false);
       resetForm();
     },
     onError: (err: any) => setFormError(err.message || 'Failed to assign Interview Tool Kit')
+  });
+
+  const unassignToolkitMutation = useMutation({
+    mutationFn: ({ toolkitId, studentId }: { toolkitId: string; studentId: string }) =>
+      interviewToolkitsApi.unassignStudent(toolkitId, studentId),
+    onSuccess: (_res, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['enrollments'] });
+      queryClient.invalidateQueries({ queryKey: ['interview_toolkits'] });
+      queryClient.invalidateQueries({ queryKey: ['interview_toolkit', vars.toolkitId] });
+      setConfirmRevoke(null);
+    }
   });
 
   const createMutation = useMutation({
@@ -201,19 +213,32 @@ export function EnrollmentsPage() {
               )}
             </div>
 
-            {/* Program Filter */}
+            {/* Program / Tool Kit Filter */}
             <div className="min-w-[180px]">
               <select
                 value={programFilter}
                 onChange={(e) => setProgramFilter(e.target.value)}
                 className="field text-xs py-1.5 w-full font-medium"
               >
-                <option value="">All Programs</option>
-                {programs.map((p: any) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.code})
-                  </option>
-                ))}
+                <option value="">All Programs & Tool Kits</option>
+                {programs.length > 0 && (
+                  <optgroup label="Programs">
+                    {programs.map((p: any) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.code})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {interviewToolkits.length > 0 && (
+                  <optgroup label="Interview Tool Kits">
+                    {interviewToolkits.map((tk: any) => (
+                      <option key={tk.id} value={`toolkit:${tk.id}`}>
+                        {tk.title} (Tool Kit)
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </div>
 
@@ -311,22 +336,24 @@ export function EnrollmentsPage() {
                       <StatusBadge status={e.status} />
                     </td>
                     <td className="px-5 py-3.5 text-right space-x-1">
-                      <button
-                        onClick={() => {
-                          setSelectedEnrollment(e);
-                          setEmployeeId(e.employeeId || '');
-                          setAssignOpen(true);
-                        }}
-                        className="rounded-lg p-1.5 text-[#51645b] hover:bg-[#edf1eb] transition cursor-pointer"
-                        title="Assign or Change Supporting Teacher"
-                      >
-                        <UserCog size={15} />
-                      </button>
+                      {e.type !== 'toolkit' && (
+                        <button
+                          onClick={() => {
+                            setSelectedEnrollment(e);
+                            setEmployeeId(e.employeeId || '');
+                            setAssignOpen(true);
+                          }}
+                          className="rounded-lg p-1.5 text-[#51645b] hover:bg-[#edf1eb] transition cursor-pointer"
+                          title="Assign or Change Supporting Teacher"
+                        >
+                          <UserCog size={15} />
+                        </button>
+                      )}
                       {e.status === 'active' && (
                         <button
                           onClick={() => setConfirmRevoke(e)}
                           className="rounded-lg p-1.5 text-[#b04337] hover:bg-[#fcedeb] transition cursor-pointer"
-                          title="Revoke Program Access"
+                          title={e.type === 'toolkit' ? 'Remove Tool Kit Access' : 'Revoke Program Access'}
                         >
                           <ShieldX size={15} />
                         </button>
@@ -539,13 +566,26 @@ export function EnrollmentsPage() {
       {/* Revoke Confirmation Modal Panel */}
       {confirmRevoke && (
         <ConfirmModal
-          title="Revoke Program Access"
-          detail={`Are you sure you want to revoke program access for ${confirmRevoke.studentName} in ${confirmRevoke.programName}? The student will no longer be able to access the course content, while their historical submissions and attendance records remain preserved.`}
+          title={confirmRevoke.type === 'toolkit' ? 'Remove Tool Kit Access' : 'Revoke Program Access'}
+          detail={
+            confirmRevoke.type === 'toolkit'
+              ? `Are you sure you want to remove ${confirmRevoke.studentName}'s access to ${confirmRevoke.programName}?`
+              : `Are you sure you want to revoke program access for ${confirmRevoke.studentName} in ${confirmRevoke.programName}? The student will no longer be able to access the course content, while their historical submissions and attendance records remain preserved.`
+          }
           destructive
-          confirmLabel="Revoke Access"
-          pending={revokeMutation.isPending}
+          confirmLabel={confirmRevoke.type === 'toolkit' ? 'Remove Access' : 'Revoke Access'}
+          pending={revokeMutation.isPending || unassignToolkitMutation.isPending}
           onCancel={() => setConfirmRevoke(null)}
-          onConfirm={() => revokeMutation.mutate(confirmRevoke.id)}
+          onConfirm={() => {
+            if (confirmRevoke.type === 'toolkit') {
+              unassignToolkitMutation.mutate({
+                toolkitId: confirmRevoke.toolkitId,
+                studentId: confirmRevoke.studentId,
+              });
+            } else {
+              revokeMutation.mutate(confirmRevoke.id);
+            }
+          }}
         />
       )}
     </div>

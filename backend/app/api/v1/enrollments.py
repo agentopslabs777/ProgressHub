@@ -3,7 +3,10 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from backend.app.db.session import get_db
-from backend.app.models.models import Enrollment, User, Program, LearningDay, DayProgress, Notification
+from backend.app.models.models import (
+    Enrollment, User, Program, LearningDay, DayProgress, Notification,
+    InterviewToolkit, InterviewToolkitAssignment, InterviewToolkitDay, InterviewToolkitDayCompletion
+)
 from backend.app.schemas.schemas import (
     EnrollmentCreate, EnrollmentResponse, AssignEmployeeInput,
     ManualUnlockInput, ManualLockInput
@@ -33,6 +36,7 @@ def list_enrollments(
         progress = calculate_enrollment_progress(db, e)
         results.append({
             "id": e.id,
+            "type": "program",
             "student_id": e.student_id,
             "studentId": e.student_id,
             "student_name": e.student.full_name if e.student else "Unknown",
@@ -55,6 +59,57 @@ def list_enrollments(
             "revoked_at": e.revoked_at,
             "progress": progress
         })
+
+    if current_user.role in ("admin", "student"):
+        tk_query = db.query(InterviewToolkitAssignment)
+        if current_user.role == "student":
+            tk_query = tk_query.filter(InterviewToolkitAssignment.student_id == current_user.id)
+        tk_assignments = tk_query.order_by(InterviewToolkitAssignment.assigned_at.desc()).all()
+        for a in tk_assignments:
+            tk = a.toolkit
+            if not tk:
+                continue
+            published_day_ids = [d.id for d in tk.days if d.published]
+            total_days = len(published_day_ids)
+            completed_days = 0
+            if total_days > 0:
+                completed_days = (
+                    db.query(InterviewToolkitDayCompletion)
+                    .filter(
+                        InterviewToolkitDayCompletion.student_id == a.student_id,
+                        InterviewToolkitDayCompletion.day_id.in_(published_day_ids),
+                    )
+                    .count()
+                )
+            tk_progress = round((completed_days / total_days) * 100) if total_days > 0 else 0
+            results.append({
+                "id": f"toolkit:{a.id}",
+                "type": "toolkit",
+                "toolkitId": a.toolkit_id,
+                "student_id": a.student_id,
+                "studentId": a.student_id,
+                "student_name": a.student.full_name if a.student else "Unknown",
+                "studentName": a.student.full_name if a.student else "Unknown",
+                "student_email": a.student.email if a.student else "",
+                "studentEmail": a.student.email if a.student else "",
+                "program_id": f"toolkit:{a.toolkit_id}",
+                "programId": f"toolkit:{a.toolkit_id}",
+                "program_name": tk.title,
+                "programName": tk.title,
+                "program_code": "TOOL KIT",
+                "programCode": "TOOL KIT",
+                "employee_id": None,
+                "employeeId": None,
+                "employee_name": "Direct Access",
+                "employeeName": "Direct Access",
+                "status": "active",
+                "enrolled_at": a.assigned_at,
+                "enrolledAt": a.assigned_at,
+                "revoked_at": None,
+                "progress": tk_progress,
+            })
+
+    results.sort(key=lambda r: r.get("enrolledAt") or datetime.min, reverse=True)
     return results
 
 @router.post("", response_model=dict)
