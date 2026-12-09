@@ -266,15 +266,37 @@ function DailyClassContent({ id }: { id: string }) {
   );
   const hasSubmission = Boolean(day?.require_google_drive_submission);
 
+  type SectionTab = 'summary' | 'video' | 'quiz' | 'assignment' | 'submission';
+  const enabledTabs: SectionTab[] = [];
+  if (hasSummary) enabledTabs.push('summary');
+  if (hasVideo) enabledTabs.push('video');
+  if (hasQuiz) enabledTabs.push('quiz');
+  if (hasAssignment) enabledTabs.push('assignment');
+  if (hasSubmission) enabledTabs.push('submission');
+
+  const tabLabels: Record<SectionTab, string> = {
+    summary: 'Summary',
+    video: 'Main Class Video',
+    quiz: 'Quiz',
+    assignment: dayChecklistAssignments.length > 0 && !day?.assignment_url ? 'Checklists' : 'Assignment',
+    submission: 'Submission Drive Link'
+  };
+
+  const getNextTab = (current: SectionTab): SectionTab | null => {
+    const idx = enabledTabs.indexOf(current);
+    if (idx === -1 || idx + 1 >= enabledTabs.length) return null;
+    return enabledTabs[idx + 1];
+  };
+
+  const getPrevTab = (current: SectionTab): SectionTab | null => {
+    const idx = enabledTabs.indexOf(current);
+    if (idx <= 0) return null;
+    return enabledTabs[idx - 1];
+  };
+
   // Auto-select the first enabled tab when day loads
   useEffect(() => {
     if (!day) return;
-    const enabledTabs: Array<'summary' | 'video' | 'quiz' | 'assignment' | 'submission'> = [];
-    if (hasSummary) enabledTabs.push('summary');
-    if (hasVideo) enabledTabs.push('video');
-    if (hasQuiz) enabledTabs.push('quiz');
-    if (hasAssignment) enabledTabs.push('assignment');
-    if (hasSubmission) enabledTabs.push('submission');
     if (enabledTabs.length > 0 && !enabledTabs.includes(activeTab)) {
       setActiveTab(enabledTabs[0]);
     }
@@ -329,7 +351,9 @@ function DailyClassContent({ id }: { id: string }) {
   const isSubmissionUnlocked = !hasSubmission || Boolean(day.is_completed || isReviewer || (isAssignmentUnlocked && isAssignmentDone));
   const isSubmissionDone = Boolean(activeDrive || day.is_completed);
 
-  const handleTabClick = (tab: 'summary' | 'video' | 'quiz' | 'assignment' | 'submission') => {
+  const handleTabClick = (tab: SectionTab) => {
+    const prevTab = getPrevTab(tab);
+    const prevLabel = prevTab ? tabLabels[prevTab] : 'the previous section';
     if (tab === 'summary') {
       setActiveTab('summary');
     } else if (tab === 'video') {
@@ -340,13 +364,13 @@ function DailyClassContent({ id }: { id: string }) {
       setActiveTab('video');
     } else if (tab === 'quiz') {
       if (isQuizUnlocked) setActiveTab('quiz');
-      else alert('Please review the class video to unlock the quiz.');
+      else alert(`Please complete ${prevLabel} to unlock the quiz.`);
     } else if (tab === 'assignment') {
       if (isAssignmentUnlocked) setActiveTab('assignment');
-      else alert('Please complete the quiz to unlock the assignment.');
+      else alert(`Please complete ${prevLabel} to unlock the assignment.`);
     } else if (tab === 'submission') {
       if (isSubmissionUnlocked) setActiveTab('submission');
-      else alert('Please review the assignment details before submitting your Google Drive link.');
+      else alert(`Please complete ${prevLabel} before submitting your Google Drive link.`);
     }
   };
 
@@ -596,23 +620,37 @@ function DailyClassContent({ id }: { id: string }) {
               </div>
             ) : (
               <div className="text-xs text-[#6e7e76]">
-                Click below to complete summary and immediately unlock Section 2: Main Class Video.
+                {(() => {
+                  const nextTab = getNextTab('summary');
+                  return nextTab
+                    ? `Click below to complete summary and immediately unlock ${tabLabels[nextTab]}.`
+                    : 'Click below to mark summary as completed.';
+                })()}
               </div>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setLocalSummaryCompleted(true);
-                if (!isSummaryDone && !isReviewer) {
-                  updateActivityMutation.mutate({ activity: 'summary_viewed', value: true });
-                }
-                setActiveTab('video');
-              }}
-              className="btn btn-primary text-xs py-2.5 px-5 flex items-center gap-2 font-bold shadow-xs w-full sm:w-auto justify-center"
-            >
-              <span>{isSummaryDone ? 'Next: Main Class Video' : 'Mark Summary as Completed & Proceed to Video'}</span>
-              <ArrowRight size={14} />
-            </button>
+            {(() => {
+              const nextTab = getNextTab('summary');
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLocalSummaryCompleted(true);
+                    if (!isSummaryDone && !isReviewer) {
+                      updateActivityMutation.mutate({ activity: 'summary_viewed', value: true });
+                    }
+                    if (nextTab) setActiveTab(nextTab);
+                  }}
+                  className="btn btn-primary text-xs py-2.5 px-5 flex items-center gap-2 font-bold shadow-xs w-full sm:w-auto justify-center"
+                >
+                  <span>
+                    {nextTab
+                      ? (isSummaryDone ? `Next: ${tabLabels[nextTab]}` : `Mark Summary as Completed & Proceed to ${tabLabels[nextTab]}`)
+                      : (isSummaryDone ? 'Summary Completed' : 'Mark Summary as Completed')}
+                  </span>
+                  <ArrowRight size={14} />
+                </button>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -628,14 +666,19 @@ function DailyClassContent({ id }: { id: string }) {
             <p className="text-xs text-[#64748b] max-w-md mx-auto">
               Please review and mark Section 1: Daily Learning Summary as completed to unlock today's main video lecture.
             </p>
-            <div className="pt-2">
-              <button
-                onClick={() => setActiveTab('summary')}
-                className="btn btn-primary text-xs py-2 px-4 font-bold"
-              >
-                ← Go to Section 1: Summary
-              </button>
-            </div>
+            {(() => {
+              const prevTab = getPrevTab('video');
+              return prevTab ? (
+                <div className="pt-2">
+                  <button
+                    onClick={() => setActiveTab(prevTab)}
+                    className="btn btn-primary text-xs py-2 px-4 font-bold"
+                  >
+                    ← Go to {tabLabels[prevTab]}
+                  </button>
+                </div>
+              ) : null;
+            })()}
           </div>
         ) : (
         <div className="panel p-6 bg-white border border-[#e4ebe4] space-y-4 rounded-2xl">
@@ -684,32 +727,46 @@ function DailyClassContent({ id }: { id: string }) {
           )}
 
           <div className="flex justify-between items-center pt-3 border-t border-[#edf1ee]">
-            <button
-              onClick={() => setActiveTab('summary')}
-              className="btn btn-outline text-xs py-2 px-4 flex items-center gap-1.5 font-bold"
-            >
-              <ChevronLeft size={14} />
-              <span>Back: Summary</span>
-            </button>
+            {(() => {
+              const prevTab = getPrevTab('video');
+              return prevTab ? (
+                <button
+                  onClick={() => setActiveTab(prevTab)}
+                  className="btn btn-outline text-xs py-2 px-4 flex items-center gap-1.5 font-bold"
+                >
+                  <ChevronLeft size={14} />
+                  <span>Back: {tabLabels[prevTab]}</span>
+                </button>
+              ) : <div />;
+            })()}
             <div className="flex items-center gap-2">
               {isVideoDone && (
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[#166534] bg-[#e1f5ea] px-3 py-1.5 rounded-lg border border-[#bce4cc]">
                   <CheckCircle2 size={14} /> Video Completed
                 </div>
               )}
-              <button
-                onClick={() => {
-                  setLocalVideoCompleted(true);
-                  if (!isVideoDone && !isReviewer) {
-                    updateActivityMutation.mutate({ activity: 'video_watched', value: true });
-                  }
-                  setActiveTab('quiz');
-                }}
-                className="btn btn-primary text-xs py-2 px-5 flex items-center gap-1.5 font-bold shadow-xs"
-              >
-                <span>{isVideoDone ? 'Next: Quiz' : 'Mark Video as Completed & Proceed'}</span>
-                <ArrowRight size={14} />
-              </button>
+              {(() => {
+                const nextTab = getNextTab('video');
+                return (
+                  <button
+                    onClick={() => {
+                      setLocalVideoCompleted(true);
+                      if (!isVideoDone && !isReviewer) {
+                        updateActivityMutation.mutate({ activity: 'video_watched', value: true });
+                      }
+                      if (nextTab) setActiveTab(nextTab);
+                    }}
+                    className="btn btn-primary text-xs py-2 px-5 flex items-center gap-1.5 font-bold shadow-xs"
+                  >
+                    <span>
+                      {nextTab
+                        ? (isVideoDone ? `Next: ${tabLabels[nextTab]}` : 'Mark Video as Completed & Proceed')
+                        : (isVideoDone ? 'Video Completed' : 'Mark Video as Completed')}
+                    </span>
+                    <ArrowRight size={14} />
+                  </button>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -727,14 +784,19 @@ function DailyClassContent({ id }: { id: string }) {
             <p className="text-xs text-[#64748b] max-w-md mx-auto">
               Please watch Section 2: Main Class Video and mark it completed to unlock today's quiz assessment.
             </p>
-            <div className="pt-2">
-              <button
-                onClick={() => setActiveTab('video')}
-                className="btn btn-primary text-xs py-2 px-4 font-bold"
-              >
-                ← Go to Section 2: Main Class Video
-              </button>
-            </div>
+            {(() => {
+              const prevTab = getPrevTab('quiz');
+              return prevTab ? (
+                <div className="pt-2">
+                  <button
+                    onClick={() => setActiveTab(prevTab)}
+                    className="btn btn-primary text-xs py-2 px-4 font-bold"
+                  >
+                    ← Go to {tabLabels[prevTab]}
+                  </button>
+                </div>
+              ) : null;
+            })()}
           </div>
         ) : (
         <div className="panel p-6 bg-white border border-[#e4ebe4] space-y-5 rounded-2xl shadow-xs">
@@ -824,59 +886,82 @@ function DailyClassContent({ id }: { id: string }) {
                 />
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setLocalQuizCompleted(true);
-                  if (!isReviewer) {
-                    updateActivityMutation.mutate({
-                      activity: 'quiz_completed',
-                      value: true,
-                      score: Number(studentQuizScore)
-                    });
-                  }
-                  setActiveTab('assignment');
-                }}
-                className="btn btn-primary text-xs py-2.5 px-6 font-bold shadow-xs flex items-center justify-center gap-2"
-              >
-                <CheckCircle2 size={15} />
-                <span>{isQuizDone ? 'Update Score & Proceed to Assignment' : 'Mark Quiz as Completed & Proceed to Assignment'}</span>
-                <ArrowRight size={14} />
-              </button>
+              {(() => {
+                const nextTab = getNextTab('quiz');
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLocalQuizCompleted(true);
+                      if (!isReviewer) {
+                        updateActivityMutation.mutate({
+                          activity: 'quiz_completed',
+                          value: true,
+                          score: Number(studentQuizScore)
+                        });
+                      }
+                      if (nextTab) setActiveTab(nextTab);
+                    }}
+                    className="btn btn-primary text-xs py-2.5 px-6 font-bold shadow-xs flex items-center justify-center gap-2"
+                  >
+                    <CheckCircle2 size={15} />
+                    <span>
+                      {nextTab
+                        ? (isQuizDone ? `Update Score & Proceed to ${tabLabels[nextTab]}` : `Mark Quiz as Completed & Proceed to ${tabLabels[nextTab]}`)
+                        : (isQuizDone ? 'Update Score' : 'Mark Quiz as Completed')}
+                    </span>
+                    <ArrowRight size={14} />
+                  </button>
+                );
+              })()}
             </div>
           </div>
 
           <div className="flex justify-between items-center pt-3 border-t border-[#edf1ee]">
-            <button
-              onClick={() => setActiveTab('video')}
-              className="btn btn-outline text-xs py-2 px-4 flex items-center gap-1.5 font-bold"
-            >
-              <ChevronLeft size={14} />
-              <span>Back: Main Class Video</span>
-            </button>
+            {(() => {
+              const prevTab = getPrevTab('quiz');
+              return prevTab ? (
+                <button
+                  onClick={() => setActiveTab(prevTab)}
+                  className="btn btn-outline text-xs py-2 px-4 flex items-center gap-1.5 font-bold"
+                >
+                  <ChevronLeft size={14} />
+                  <span>Back: {tabLabels[prevTab]}</span>
+                </button>
+              ) : <div />;
+            })()}
             <div className="flex items-center gap-2">
               {isQuizDone && (
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[#166534] bg-[#e1f5ea] px-3 py-1.5 rounded-lg border border-[#bce4cc]">
                   <CheckCircle2 size={14} /> Quiz Completed ({activity.quiz_score ?? studentQuizScore}/100)
                 </div>
               )}
-              <button
-                onClick={() => {
-                  setLocalQuizCompleted(true);
-                  if (!isQuizDone && !isReviewer) {
-                    updateActivityMutation.mutate({
-                      activity: 'quiz_completed',
-                      value: true,
-                      score: Number(studentQuizScore)
-                    });
-                  }
-                  setActiveTab('assignment');
-                }}
-                className="btn btn-primary text-xs py-2 px-5 flex items-center gap-1.5 font-bold shadow-xs"
-              >
-                <span>{isQuizDone ? 'Next: Assignment' : 'Mark Quiz Completed & Proceed'}</span>
-                <ArrowRight size={14} />
-              </button>
+              {(() => {
+                const nextTab = getNextTab('quiz');
+                return (
+                  <button
+                    onClick={() => {
+                      setLocalQuizCompleted(true);
+                      if (!isQuizDone && !isReviewer) {
+                        updateActivityMutation.mutate({
+                          activity: 'quiz_completed',
+                          value: true,
+                          score: Number(studentQuizScore)
+                        });
+                      }
+                      if (nextTab) setActiveTab(nextTab);
+                    }}
+                    className="btn btn-primary text-xs py-2 px-5 flex items-center gap-1.5 font-bold shadow-xs"
+                  >
+                    <span>
+                      {nextTab
+                        ? (isQuizDone ? `Next: ${tabLabels[nextTab]}` : 'Mark Quiz Completed & Proceed')
+                        : (isQuizDone ? 'Quiz Completed' : 'Mark Quiz as Completed')}
+                    </span>
+                    <ArrowRight size={14} />
+                  </button>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -894,14 +979,19 @@ function DailyClassContent({ id }: { id: string }) {
             <p className="text-xs text-[#64748b] max-w-md mx-auto">
               Please complete Section 3: Quiz and save your quiz score to unlock the practical daily assignment.
             </p>
-            <div className="pt-2">
-              <button
-                onClick={() => setActiveTab('quiz')}
-                className="btn btn-primary text-xs py-2 px-4 font-bold"
-              >
-                ← Go to Section 3: Quiz
-              </button>
-            </div>
+            {(() => {
+              const prevTab = getPrevTab('assignment');
+              return prevTab ? (
+                <div className="pt-2">
+                  <button
+                    onClick={() => setActiveTab(prevTab)}
+                    className="btn btn-primary text-xs py-2 px-4 font-bold"
+                  >
+                    ← Go to {tabLabels[prevTab]}
+                  </button>
+                </div>
+              ) : null;
+            })()}
           </div>
         ) : (
         <div className="panel p-6 bg-white border border-[#e4ebe4] space-y-5 rounded-2xl">
@@ -1084,32 +1174,46 @@ function DailyClassContent({ id }: { id: string }) {
           )}
 
           <div className="flex justify-between items-center pt-3 border-t border-[#edf1ee]">
-            <button
-              onClick={() => setActiveTab('quiz')}
-              className="btn btn-outline text-xs py-2 px-4 flex items-center gap-1.5 font-bold"
-            >
-              <ChevronLeft size={14} />
-              <span>Back: Quiz</span>
-            </button>
+            {(() => {
+              const prevTab = getPrevTab('assignment');
+              return prevTab ? (
+                <button
+                  onClick={() => setActiveTab(prevTab)}
+                  className="btn btn-outline text-xs py-2 px-4 flex items-center gap-1.5 font-bold"
+                >
+                  <ChevronLeft size={14} />
+                  <span>Back: {tabLabels[prevTab]}</span>
+                </button>
+              ) : <div />;
+            })()}
             <div className="flex items-center gap-2">
               {isAssignmentDone && (
                 <div className="flex items-center gap-1.5 text-xs font-bold text-[#166534] bg-[#e1f5ea] px-3 py-1.5 rounded-lg border border-[#bce4cc]">
                   <CheckCircle2 size={14} /> Assignment Completed
                 </div>
               )}
-              <button
-                onClick={() => {
-                  setLocalAssignmentCompleted(true);
-                  if (!isAssignmentDone && !isReviewer) {
-                    updateActivityMutation.mutate({ activity: 'assignment_completed', value: true });
-                  }
-                  setActiveTab('submission');
-                }}
-                className="btn btn-primary text-xs py-2 px-5 flex items-center gap-1.5 font-bold shadow-xs"
-              >
-                <span>{isAssignmentDone ? 'Next: Submission Drive Link' : 'Mark Assignment Completed & Proceed'}</span>
-                <ArrowRight size={14} />
-              </button>
+              {(() => {
+                const nextTab = getNextTab('assignment');
+                return (
+                  <button
+                    onClick={() => {
+                      setLocalAssignmentCompleted(true);
+                      if (!isAssignmentDone && !isReviewer) {
+                        updateActivityMutation.mutate({ activity: 'assignment_completed', value: true });
+                      }
+                      if (nextTab) setActiveTab(nextTab);
+                    }}
+                    className="btn btn-primary text-xs py-2 px-5 flex items-center gap-1.5 font-bold shadow-xs"
+                  >
+                    <span>
+                      {nextTab
+                        ? (isAssignmentDone ? `Next: ${tabLabels[nextTab]}` : 'Mark Assignment Completed & Proceed')
+                        : (isAssignmentDone ? 'Assignment Completed' : 'Mark Assignment as Completed')}
+                    </span>
+                    <ArrowRight size={14} />
+                  </button>
+                );
+              })()}
             </div>
           </div>
         </div>
@@ -1125,16 +1229,24 @@ function DailyClassContent({ id }: { id: string }) {
             </div>
             <h3 className="text-base font-bold text-[#1e293b]">Section 5: Submission Drive Link is Locked</h3>
             <p className="text-xs text-[#64748b] max-w-md mx-auto">
-              Please complete Section 4: Assignment first to unlock the Google Drive submission form.
+              {(() => {
+                const prevTab = getPrevTab('submission');
+                return `Please complete ${prevTab ? tabLabels[prevTab] : 'the previous section'} first to unlock the Google Drive submission form.`;
+              })()}
             </p>
-            <div className="pt-2">
-              <button
-                onClick={() => setActiveTab('assignment')}
-                className="btn btn-primary text-xs py-2 px-4 font-bold"
-              >
-                ← Go to Section 4: Assignment
-              </button>
-            </div>
+            {(() => {
+              const prevTab = getPrevTab('submission');
+              return prevTab ? (
+                <div className="pt-2">
+                  <button
+                    onClick={() => setActiveTab(prevTab)}
+                    className="btn btn-primary text-xs py-2 px-4 font-bold"
+                  >
+                    ← Go to {tabLabels[prevTab]}
+                  </button>
+                </div>
+              ) : null;
+            })()}
           </div>
         ) : (
         <div className="space-y-6">
@@ -1644,6 +1756,46 @@ function DailyClassContent({ id }: { id: string }) {
           </div>
         </div>
         )
+      )}
+
+      {/* NEXT DAY UNLOCKED BANNER FOR DAYS WITHOUT SUBMISSION TAB */}
+      {!hasSubmission && day.is_completed && (
+        <div className="rounded-2xl border-2 border-[#86efac] bg-gradient-to-r from-[#ecfdf5] via-[#f0fdf4] to-[#e8f7ee] p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-[#16a34a] text-white flex items-center justify-center font-black text-lg shadow-xs">
+              ✓
+            </div>
+            <div>
+              <span className="text-xs font-bold text-[#15803d] uppercase tracking-wider block">
+                Day {day.day_number} Completed
+              </span>
+              <span className="text-sm font-extrabold text-[#14532d]">
+                {day.next_day
+                  ? `Day ${day.next_day.day_number}: ${day.next_day.title} is now open and ready!`
+                  : 'You have completed all days in this course curriculum!'}
+              </span>
+            </div>
+          </div>
+          {day.next_day && (
+            <button
+              type="button"
+              onClick={() => {
+                queryClient.removeQueries({ queryKey: ['student_day', day.next_day.id] });
+                setActiveTab('summary');
+                setLocalSummaryCompleted(false);
+                setLocalVideoCompleted(false);
+                setLocalQuizCompleted(false);
+                setLocalAssignmentCompleted(false);
+                setLocation(`/learning-days/${day.next_day.id}${studentIdParam ? `?student_id=${studentIdParam}` : ''}`);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="btn btn-primary text-xs py-2.5 px-5 flex items-center gap-2 font-bold shadow-sm"
+            >
+              <span>Proceed to Day {day.next_day.day_number}</span>
+              <ArrowRight size={15} />
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
