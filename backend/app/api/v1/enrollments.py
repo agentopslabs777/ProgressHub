@@ -1,7 +1,8 @@
 from typing import List, Optional
 from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import func
 from backend.app.db.session import get_db
 from backend.app.models.models import (
     Enrollment, User, Program, LearningDay, DayProgress, Notification,
@@ -13,7 +14,10 @@ from backend.app.schemas.schemas import (
 )
 from backend.app.permissions.permissions import get_current_user, require_admin, require_employee, log_audit
 from backend.app.services.learning_engine import (
-    calculate_enrollment_progress, manual_unlock_day, manual_lock_day
+    calculate_enrollment_progress,
+    calculate_enrollments_progress_map,
+    manual_unlock_day,
+    manual_lock_day,
 )
 
 router = APIRouter(prefix="/enrollments", tags=["Enrollments"])
@@ -23,7 +27,11 @@ def list_enrollments(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    query = db.query(Enrollment)
+    query = db.query(Enrollment).options(
+        joinedload(Enrollment.student),
+        joinedload(Enrollment.program),
+        joinedload(Enrollment.employee),
+    )
 
     if current_user.role == "student":
         query = query.filter(Enrollment.student_id == current_user.id, Enrollment.status == "active")
@@ -31,9 +39,10 @@ def list_enrollments(
         query = query.filter(Enrollment.employee_id == current_user.id, Enrollment.status == "active")
 
     enrollments = query.order_by(Enrollment.enrolled_at.desc()).all()
+    progress_map = calculate_enrollments_progress_map(db, enrollments)
     results = []
     for e in enrollments:
-        progress = calculate_enrollment_progress(db, e)
+        progress = progress_map.get(e.id, 0)
         results.append({
             "id": e.id,
             "type": "program",
@@ -61,26 +70,49 @@ def list_enrollments(
         })
 
     if current_user.role in ("admin", "student"):
-        tk_query = db.query(InterviewToolkitAssignment)
+        tk_query = db.query(InterviewToolkitAssignment).options(
+            joinedload(InterviewToolkitAssignment.student),
+            joinedload(InterviewToolkitAssignment.toolkit).joinedload(InterviewToolkit.days),
+        )
         if current_user.role == "student":
             tk_query = tk_query.filter(InterviewToolkitAssignment.student_id == current_user.id)
         tk_assignments = tk_query.order_by(InterviewToolkitAssignment.assigned_at.desc()).all()
+
+        # Batch count completed toolkit days per (student_id, toolkit_id)
+        tk_student_ids = list({a.student_id for a in tk_assignments if a.student_id})
+        all_published_day_ids = []
+        day_to_toolkit = {}
         for a in tk_assignments:
             tk = a.toolkit
             if not tk:
                 continue
-            published_day_ids = [d.id for d in tk.days if d.published]
-            total_days = len(published_day_ids)
-            completed_days = 0
-            if total_days > 0:
-                completed_days = (
-                    db.query(InterviewToolkitDayCompletion)
-                    .filter(
-                        InterviewToolkitDayCompletion.student_id == a.student_id,
-                        InterviewToolkitDayCompletion.day_id.in_(published_day_ids),
-                    )
-                    .count()
+            for d in tk.days:
+                if d.published:
+                    all_published_day_ids.append(d.id)
+                    day_to_toolkit[d.id] = tk.id
+        all_published_day_ids = list(set(all_published_day_ids))
+
+        completed_counts = {}
+        if tk_student_ids and all_published_day_ids:
+            for s_id, d_id in (
+                db.query(InterviewToolkitDayCompletion.student_id, InterviewToolkitDayCompletion.day_id)
+                .filter(
+                    InterviewToolkitDayCompletion.student_id.in_(tk_student_ids),
+                    InterviewToolkitDayCompletion.day_id.in_(all_published_day_ids),
                 )
+                .all()
+            ):
+                tk_id = day_to_toolkit.get(d_id)
+                if tk_id:
+                    key = (s_id, tk_id)
+                    completed_counts[key] = completed_counts.get(key, 0) + 1
+
+        for a in tk_assignments:
+            tk = a.toolkit
+            if not tk:
+                continue
+            total_days = sum(1 for d in tk.days if d.published)
+            completed_days = completed_counts.get((a.student_id, a.toolkit_id), 0)
             tk_progress = round((completed_days / total_days) * 100) if total_days > 0 else 0
             results.append({
                 "id": f"toolkit:{a.id}",

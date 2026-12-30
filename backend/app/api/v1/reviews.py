@@ -1,9 +1,10 @@
 import io
 import csv
+from collections import defaultdict
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 from backend.app.db.session import get_db
 from backend.app.models.models import (
@@ -12,7 +13,11 @@ from backend.app.models.models import (
     GoogleDriveSubmission, User
 )
 from backend.app.permissions.permissions import get_current_user, require_employee, require_admin
-from backend.app.services.learning_engine import calculate_enrollment_progress, get_track_days_status
+from backend.app.services.learning_engine import (
+    calculate_enrollment_progress,
+    calculate_enrollments_progress_map,
+    get_track_days_status,
+)
 
 router = APIRouter(prefix="/reviews", tags=["Student Reviews & Performance"])
 
@@ -35,7 +40,8 @@ def get_performance_overview(
     total_students = len(enrollments)
     active_students = sum(1 for e in enrollments if e.status == "active")
 
-    progresses = [calculate_enrollment_progress(db, e) for e in enrollments]
+    progress_map = calculate_enrollments_progress_map(db, enrollments)
+    progresses = [progress_map.get(e.id, 0) for e in enrollments]
     avg_progress = round(sum(progresses) / len(progresses), 1) if progresses else 0.0
 
     # Pending task submissions
@@ -44,11 +50,17 @@ def get_performance_overview(
 
     if current_user.role == "employee":
         emp_eids = [e.id for e in enrollments]
-        task_sub_query = task_sub_query.filter(TaskSubmission.enrollment_id.in_(emp_eids))
-        drive_sub_query = drive_sub_query.filter(GoogleDriveSubmission.enrollment_id.in_(emp_eids))
-
-    pending_tasks = task_sub_query.count()
-    pending_drive = drive_sub_query.count()
+        if emp_eids:
+            task_sub_query = task_sub_query.filter(TaskSubmission.enrollment_id.in_(emp_eids))
+            drive_sub_query = drive_sub_query.filter(GoogleDriveSubmission.enrollment_id.in_(emp_eids))
+            pending_tasks = task_sub_query.count()
+            pending_drive = drive_sub_query.count()
+        else:
+            pending_tasks = 0
+            pending_drive = 0
+    else:
+        pending_tasks = task_sub_query.count()
+        pending_drive = drive_sub_query.count()
 
     return {
         "total_students": total_students,
@@ -85,48 +97,63 @@ def get_performance_spreadsheet(
         target_program_id = prog.id
         program_name = prog.name
 
-    # Gather list of enrolled students for this program (for student picker / autocomplete)
-    base_students_query = db.query(Enrollment).filter(Enrollment.program_id == target_program_id)
+    # Gather list of enrolled students for this program in one joined query
+    base_students_query = (
+        db.query(Enrollment)
+        .options(joinedload(Enrollment.student), joinedload(Enrollment.employee))
+        .filter(Enrollment.program_id == target_program_id)
+    )
     if current_user.role == "employee":
         base_students_query = base_students_query.filter(Enrollment.employee_id == current_user.id)
     all_enrolled_records = base_students_query.all()
+
+    # Batch compute progress for all enrollments in this program
+    progress_map = calculate_enrollments_progress_map(db, all_enrolled_records)
 
     enrolled_students = []
     seen_ids = set()
     for e in all_enrolled_records:
         if e.student and e.student.id not in seen_ids:
             seen_ids.add(e.student.id)
-            prog_val = calculate_enrollment_progress(db, e)
             enrolled_students.append({
                 "id": e.student.id,
                 "name": e.student.full_name,
                 "email": e.student.email,
+                "program_id": e.program_id,
                 "enrollment_id": e.id,
                 "status": e.status,
-                "progress": prog_val,
+                "progress": progress_map.get(e.id, 0),
                 "teacher_name": e.employee.full_name if e.employee else "Unassigned"
             })
     # Sort students alphabetically by name
     enrolled_students.sort(key=lambda s: s["name"].lower())
 
-    # Discover all days across active tracks of this program
+    # Discover all tracks and days in 2 batched queries
     tracks = db.query(LearningTrack).filter(
         LearningTrack.program_id == target_program_id,
         LearningTrack.active == True
     ).order_by(LearningTrack.position.asc()).all()
 
     all_days = []
-    for t in tracks:
-        days = db.query(LearningDay).filter(
-            LearningDay.track_id == t.id
-        ).order_by(LearningDay.day_number.asc()).all()
-        for d in days:
-            all_days.append({
-                "id": d.id,
-                "track_name": t.name,
-                "day_number": d.day_number,
-                "title": d.title
-            })
+    track_ids = [t.id for t in tracks]
+    if track_ids:
+        days_by_track: Dict[str, List[LearningDay]] = defaultdict(list)
+        for d in (
+            db.query(LearningDay)
+            .filter(LearningDay.track_id.in_(track_ids))
+            .order_by(LearningDay.day_number.asc())
+            .all()
+        ):
+            days_by_track[d.track_id].append(d)
+
+        for t in tracks:
+            for d in days_by_track.get(t.id, []):
+                all_days.append({
+                    "id": d.id,
+                    "track_name": t.name,
+                    "day_number": d.day_number,
+                    "title": d.title
+                })
 
     # Define base columns
     columns = [
@@ -146,29 +173,91 @@ def get_performance_spreadsheet(
         columns.append({"key": f"{day_key}_drive", "label": f"Day {d['day_number']} Student Link", "day_id": d["id"]})
         columns.append({"key": f"{day_key}_review", "label": f"Day {d['day_number']} Faculty Review", "day_id": d["id"]})
 
-    # Query enrollments
-    enr_query = db.query(Enrollment).filter(Enrollment.program_id == target_program_id)
-    if current_user.role == "employee":
-        enr_query = enr_query.filter(Enrollment.employee_id == current_user.id)
+    # Filter enrollments in-memory (already loaded with student & employee)
+    enrollments = all_enrolled_records
     if status_filter:
-        enr_query = enr_query.filter(Enrollment.status == status_filter)
+        enrollments = [e for e in enrollments if e.status == status_filter]
     if student_id:
-        enr_query = enr_query.filter(Enrollment.student_id == student_id)
+        enrollments = [e for e in enrollments if e.student_id == student_id]
 
-    enrollments = enr_query.all()
+    enrollment_ids = [e.id for e in enrollments]
+    day_ids = [d["id"] for d in all_days]
+
+    # Batch-load all per-day metadata and per-enrollment progress/submissions
+    cl_items_by_day: Dict[str, List[str]] = defaultdict(list)
+    first_task_by_day: Dict[str, str] = {}
+    if day_ids:
+        for item_id, item_day_id in (
+            db.query(ChecklistTemplateItem.id, ChecklistTemplateItem.day_id)
+            .filter(
+                ChecklistTemplateItem.day_id.in_(day_ids),
+                ChecklistTemplateItem.active == True,
+            )
+            .all()
+        ):
+            cl_items_by_day[item_day_id].append(item_id)
+
+        for task_id, task_day_id in (
+            db.query(DailyTask.id, DailyTask.day_id)
+            .filter(DailyTask.day_id.in_(day_ids))
+            .all()
+        ):
+            if task_day_id not in first_task_by_day:
+                first_task_by_day[task_day_id] = task_id
+
+    dp_by_enr: Dict[str, Dict[str, DayProgress]] = defaultdict(dict)
+    cl_done_by_enr: Dict[str, set] = defaultdict(set)
+    task_subs_by_enr: Dict[str, Dict[str, TaskSubmission]] = defaultdict(dict)
+    drive_subs_by_enr: Dict[str, Dict[str, GoogleDriveSubmission]] = defaultdict(dict)
+
+    if enrollment_ids:
+        for dp in (
+            db.query(DayProgress)
+            .filter(DayProgress.enrollment_id.in_(enrollment_ids))
+            .all()
+        ):
+            dp_by_enr[dp.enrollment_id][dp.day_id] = dp
+
+        for enr_id, item_id in (
+            db.query(ChecklistCompletion.enrollment_id, ChecklistCompletion.item_id)
+            .filter(
+                ChecklistCompletion.enrollment_id.in_(enrollment_ids),
+                ChecklistCompletion.completed == True,
+            )
+            .all()
+        ):
+            cl_done_by_enr[enr_id].add(item_id)
+
+        for ts in (
+            db.query(TaskSubmission)
+            .filter(TaskSubmission.enrollment_id.in_(enrollment_ids))
+            .all()
+        ):
+            task_subs_by_enr[ts.enrollment_id][ts.task_id] = ts
+
+        for ds in (
+            db.query(GoogleDriveSubmission)
+            .filter(
+                GoogleDriveSubmission.enrollment_id.in_(enrollment_ids),
+                GoogleDriveSubmission.is_latest == True,
+            )
+            .all()
+        ):
+            drive_subs_by_enr[ds.enrollment_id][ds.day_id] = ds
+
     rows = []
+    search_lower = search.lower() if search else None
 
     for enr in enrollments:
         stu = enr.student
         if not stu:
             continue
 
-        if search:
-            search_lower = search.lower()
+        if search_lower:
             if search_lower not in stu.full_name.lower() and search_lower not in stu.email.lower():
                 continue
 
-        progress_pct = calculate_enrollment_progress(db, enr)
+        progress_pct = progress_map.get(enr.id, 0)
 
         row: Dict[str, Any] = {
             "enrollment_id": enr.id,
@@ -180,14 +269,10 @@ def get_performance_spreadsheet(
             "overall_progress": f"{progress_pct}%"
         }
 
-        # Query all DayProgress for this enrollment
-        dp_records = {dp.day_id: dp for dp in db.query(DayProgress).filter(DayProgress.enrollment_id == enr.id).all()}
-        # Query all Checklist completions for this enrollment
-        cl_completions = {cc.item_id for cc in db.query(ChecklistCompletion).filter(ChecklistCompletion.enrollment_id == enr.id, ChecklistCompletion.completed == True).all()}
-        # Query task submissions
-        task_subs = {ts.task_id: ts for ts in db.query(TaskSubmission).filter(TaskSubmission.enrollment_id == enr.id).all()}
-        # Query drive submissions
-        drive_subs = {ds.day_id: ds for ds in db.query(GoogleDriveSubmission).filter(GoogleDriveSubmission.enrollment_id == enr.id, GoogleDriveSubmission.is_latest == True).all()}
+        dp_records = dp_by_enr.get(enr.id, {})
+        cl_completions = cl_done_by_enr.get(enr.id, set())
+        task_subs = task_subs_by_enr.get(enr.id, {})
+        drive_subs = drive_subs_by_enr.get(enr.id, {})
 
         for d in all_days:
             day_id = d["id"]
@@ -198,18 +283,17 @@ def get_performance_spreadsheet(
             is_comp = dp.is_completed if dp else False
 
             # Checklist stats
-            cl_items = db.query(ChecklistTemplateItem).filter(ChecklistTemplateItem.day_id == day_id, ChecklistTemplateItem.active == True).all()
-            if cl_items:
-                done_count = sum(1 for it in cl_items if it.id in cl_completions)
-                checklist_val = f"{done_count}/{len(cl_items)}"
+            cl_item_ids = cl_items_by_day.get(day_id)
+            if cl_item_ids:
+                done_count = sum(1 for it_id in cl_item_ids if it_id in cl_completions)
+                checklist_val = f"{done_count}/{len(cl_item_ids)}"
             else:
                 checklist_val = "N/A"
 
             # Task status
-            day_tasks = db.query(DailyTask).filter(DailyTask.day_id == day_id).all()
-            if day_tasks:
-                first_task = day_tasks[0]
-                ts = task_subs.get(first_task.id)
+            first_task_id = first_task_by_day.get(day_id)
+            if first_task_id:
+                ts = task_subs.get(first_task_id)
                 task_val = ts.status if ts else "Not Submitted"
             else:
                 task_val = "N/A"
@@ -233,12 +317,12 @@ def get_performance_spreadsheet(
 
         rows.append(row)
 
-    # Compute dedicated Day-by-Day student rows for the selected student
+    # Compute dedicated Day-by-Day student rows for the selected student (reusing batched maps)
     student_day_rows = []
     if student_id and enrollments:
         target_enr = enrollments[0]
-        dp_records = {dp.day_id: dp for dp in db.query(DayProgress).filter(DayProgress.enrollment_id == target_enr.id).all()}
-        drive_subs = {ds.day_id: ds for ds in db.query(GoogleDriveSubmission).filter(GoogleDriveSubmission.enrollment_id == target_enr.id, GoogleDriveSubmission.is_latest == True).all()}
+        dp_records = dp_by_enr.get(target_enr.id, {})
+        drive_subs = drive_subs_by_enr.get(target_enr.id, {})
 
         for d in all_days:
             day_id = d["id"]

@@ -3,7 +3,8 @@ from typing import List, Optional
 from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from collections import defaultdict
+from sqlalchemy import or_, func
 from backend.app.db.session import get_db
 from backend.app.core.security import get_password_hash
 from backend.app.models.models import (
@@ -14,7 +15,10 @@ from backend.app.models.models import (
 from pydantic import BaseModel
 from backend.app.schemas.schemas import UserCreate, UserUpdate, UserResponse
 from backend.app.permissions.permissions import get_current_user, require_admin, require_employee, log_audit
-from backend.app.services.learning_engine import calculate_enrollment_progress
+from backend.app.services.learning_engine import (
+    calculate_enrollment_progress,
+    calculate_enrollments_progress_map,
+)
 
 router = APIRouter(prefix="/students", tags=["Students"])
 
@@ -69,21 +73,45 @@ def list_students(
     if has_status_changed:
         db.commit()
 
+    student_ids = [st.id for st in students]
+    enrollments_by_student: dict = defaultdict(list)
+    all_active_enrollments = []
+    pending_sub_by_student: dict = {}
+
+    if student_ids:
+        all_active_enrollments = (
+            db.query(Enrollment)
+            .filter(
+                Enrollment.student_id.in_(student_ids),
+                Enrollment.status == "active",
+            )
+            .all()
+        )
+        for e in all_active_enrollments:
+            enrollments_by_student[e.student_id].append(e)
+
+        pending_sub_by_student = dict(
+            db.query(Enrollment.student_id, func.count(TaskSubmission.id))
+            .join(TaskSubmission, TaskSubmission.enrollment_id == Enrollment.id)
+            .filter(
+                Enrollment.student_id.in_(student_ids),
+                TaskSubmission.status.in_(["submitted", "under_review"]),
+            )
+            .group_by(Enrollment.student_id)
+            .all()
+        )
+
+    progress_map = calculate_enrollments_progress_map(db, all_active_enrollments)
+
     results = []
     for st in students:
-        enrollments = db.query(Enrollment).filter(
-            Enrollment.student_id == st.id,
-            Enrollment.status == "active"
-        ).all()
+        enrollments = enrollments_by_student.get(st.id, [])
         
-        # Calculate avg progress
-        progs = [calculate_enrollment_progress(db, e) for e in enrollments]
+        # Calculate avg progress from batched map
+        progs = [progress_map.get(e.id, 0) for e in enrollments]
         avg_progress = int(sum(progs) / len(progs)) if progs else 0
 
-        pending_sub = db.query(TaskSubmission).join(Enrollment).filter(
-            Enrollment.student_id == st.id,
-            TaskSubmission.status.in_(["submitted", "under_review"])
-        ).count()
+        pending_sub = pending_sub_by_student.get(st.id, 0)
 
         days_left = None
         if st.access_expires_at:
