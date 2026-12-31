@@ -170,6 +170,36 @@ def test_interview_toolkit_day_wise_unlock_and_custom_items():
     assert mod_patch.status_code == 200
     assert mod_patch.json()["modules"][0]["name"] == "Module 1: Updated"
 
+    # 10. Reviews overview, spreadsheet, and CSV export include Interview Tool Kit progress
+    ov_res = client.get(f"/api/v1/reviews/overview?toolkit_id={tk_id}", headers=admin_headers)
+    assert ov_res.status_code == 200
+    ov = ov_res.json()
+    assert ov["item_type"] == "interview_toolkit"
+    assert ov["total_students"] == 1
+    assert ov["total_days"] == 3
+    assert ov["total_modules"] == 1
+    assert ov["avg_completion_rate"] == 33.0
+
+    sp_res = client.get(
+        f"/api/v1/reviews/spreadsheet?toolkit_id={tk_id}&student_id={student_id}",
+        headers=admin_headers,
+    )
+    assert sp_res.status_code == 200
+    sp = sp_res.json()
+    assert sp["item_type"] == "interview_toolkit"
+    assert len(sp["enrolled_students"]) == 1
+    assert sp["enrolled_students"][0]["progress"] == 33
+    assert sp["enrolled_students"][0]["completed_days"] == 1
+    assert len(sp["student_day_rows"]) == 3
+    assert len(sp["toolkit_modules"]) == 2  # 1 module + General (standalone days)
+
+    csv_res = client.get(
+        f"/api/v1/reviews/spreadsheet/export?toolkit_id={tk_id}&student_id={student_id}",
+        headers=admin_headers,
+    )
+    assert csv_res.status_code == 200
+    assert "Module,Day / Topic,Status,Completed At,Resources" in csv_res.text
+
     mod_del = client.delete(f"/api/v1/interview-toolkit-modules/{mod_id}", headers=admin_headers)
     assert mod_del.status_code == 200
 

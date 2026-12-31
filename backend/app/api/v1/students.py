@@ -1,4 +1,5 @@
 import random
+import re
 from typing import List, Optional
 from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, status, Query
@@ -10,7 +11,8 @@ from backend.app.core.security import get_password_hash
 from backend.app.models.models import (
     User, Enrollment, DayProgress, TaskSubmission, ChecklistCompletion,
     StudentApplication, Program, GoogleDriveSubmission, AttendanceRecord,
-    RewardTransaction, RewardWallet, ProgramPurchase, RefreshToken, Notification, ChatMessage
+    RewardTransaction, RewardWallet, ProgramPurchase, RefreshToken, Notification, ChatMessage,
+    InterviewToolkit, InterviewToolkitAssignment
 )
 from pydantic import BaseModel
 from backend.app.schemas.schemas import UserCreate, UserUpdate, UserResponse
@@ -251,6 +253,17 @@ def public_student_register(
             detail="An account with this email address already exists. Please log in directly."
         )
 
+    # 1.5 Resolve Interview Tool Kit selection if submitted via `toolkit:<id>`
+    resolved_program_id = data.program_id or None
+    resolved_notes = data.notes.strip() if data.notes else None
+    if resolved_program_id and resolved_program_id.startswith("toolkit:"):
+        tk_id = resolved_program_id.split("toolkit:", 1)[1].strip()
+        tk = db.query(InterviewToolkit).filter(InterviewToolkit.id == tk_id).first()
+        resolved_program_id = None
+        if tk:
+            tag = f"[Interview Kit: {tk.title} (id:{tk.id})] — ₹999"
+            resolved_notes = f"{tag}\n{resolved_notes}" if resolved_notes else tag
+
     # 2. Check if a pending application already exists for this email
     existing_app = db.query(StudentApplication).filter(
         StudentApplication.email == clean_email,
@@ -264,9 +277,9 @@ def public_student_register(
         existing_app.password_hash = get_password_hash(data.password)
         existing_app.payment_id = data.payment_id.strip() if data.payment_id else existing_app.payment_id
         if data.program_id:
-            existing_app.program_id = data.program_id
-        if data.notes:
-            existing_app.notes = data.notes.strip()
+            existing_app.program_id = resolved_program_id
+        if resolved_notes:
+            existing_app.notes = resolved_notes
         existing_app.updated_at = datetime.utcnow()
         db.commit()
         db.refresh(existing_app)
@@ -284,8 +297,8 @@ def public_student_register(
         email=clean_email,
         password_hash=get_password_hash(data.password),
         payment_id=data.payment_id.strip() if data.payment_id else None,
-        program_id=data.program_id if data.program_id else None,
-        notes=data.notes.strip() if data.notes else None,
+        program_id=resolved_program_id,
+        notes=resolved_notes,
         status="pending"
     )
     db.add(app_record)
@@ -315,6 +328,13 @@ def list_student_applications(
     for app in applications:
         prog = db.query(Program).filter(Program.id == app.program_id).first() if app.program_id else None
         reviewer = db.query(User).filter(User.id == app.reviewed_by).first() if app.reviewed_by else None
+        display_program_name = f"{prog.name} ({prog.code})" if prog else "None Selected"
+        detected_toolkit_id = None
+        if not prog and app.notes:
+            tk_match = re.search(r"\[Interview Kit:\s*([^\]]+?)\s*\(id:([^\)]+)\)\]", app.notes)
+            if tk_match:
+                display_program_name = f"{tk_match.group(1)} (Interview Kit)"
+                detected_toolkit_id = tk_match.group(2).strip()
         results.append({
             "id": app.id,
             "full_name": app.full_name,
@@ -322,7 +342,8 @@ def list_student_applications(
             "email": app.email,
             "payment_id": app.payment_id,
             "program_id": app.program_id,
-            "program_name": f"{prog.name} ({prog.code})" if prog else "None Selected",
+            "toolkit_id": detected_toolkit_id,
+            "program_name": display_program_name,
             "status": app.status,
             "notes": app.notes,
             "rejection_reason": app.rejection_reason,
@@ -354,18 +375,28 @@ def approve_student_application(
             "enrollment_id": app.created_enrollment_id
         }
 
-    # 1. Resolve target Program ID
-    chosen_program_id = data.program_id or app.program_id
-    if not chosen_program_id:
-        # Default to first available program if none specified
-        first_prog = db.query(Program).order_by(Program.created_at.asc()).first()
-        if not first_prog:
-            raise HTTPException(status_code=400, detail="No program available to enroll the student.")
-        chosen_program_id = first_prog.id
+    # 1. Resolve target Program ID or Interview Tool Kit ID
+    raw_choice = (data.program_id or "").strip()
+    chosen_toolkit = None
+    if raw_choice.startswith("toolkit:"):
+        tk_id = raw_choice.split("toolkit:", 1)[1].strip()
+        chosen_toolkit = db.query(InterviewToolkit).filter(InterviewToolkit.id == tk_id).first()
+        if not chosen_toolkit:
+            raise HTTPException(status_code=404, detail="Selected Interview Tool Kit does not exist.")
+        chosen_program_id = None
+        program = None
+    else:
+        chosen_program_id = raw_choice or app.program_id
+        if not chosen_program_id:
+            # Default to first available program if none specified
+            first_prog = db.query(Program).order_by(Program.created_at.asc()).first()
+            if not first_prog:
+                raise HTTPException(status_code=400, detail="No program available to enroll the student.")
+            chosen_program_id = first_prog.id
 
-    program = db.query(Program).filter(Program.id == chosen_program_id).first()
-    if not program:
-        raise HTTPException(status_code=404, detail="Selected program does not exist.")
+        program = db.query(Program).filter(Program.id == chosen_program_id).first()
+        if not program:
+            raise HTTPException(status_code=404, detail="Selected program does not exist.")
 
     # Calculate access validity duration
     raw_duration = (data.access_duration or "lifetime").lower().strip()
@@ -408,27 +439,52 @@ def approve_student_application(
         if not student.contact_number and app.contact_number:
             student.contact_number = app.contact_number
 
-    # 3. Check or create Enrollment & assign faculty
-    enrollment = db.query(Enrollment).filter(
-        Enrollment.student_id == student.id,
-        Enrollment.program_id == chosen_program_id
-    ).first()
-
+    # 3. Check or create Enrollment & assign faculty (when enrolling in a Program)
     assigned_emp_id = data.employee_id.strip() if data.employee_id else None
+    enrollment = None
+    if chosen_program_id:
+        enrollment = db.query(Enrollment).filter(
+            Enrollment.student_id == student.id,
+            Enrollment.program_id == chosen_program_id
+        ).first()
 
-    if not enrollment:
-        enrollment = Enrollment(
-            student_id=student.id,
-            program_id=chosen_program_id,
-            employee_id=assigned_emp_id,
-            status="active"
-        )
-        db.add(enrollment)
-        db.flush()
-    else:
-        enrollment.status = "active"
-        if assigned_emp_id:
-            enrollment.employee_id = assigned_emp_id
+        if not enrollment:
+            enrollment = Enrollment(
+                student_id=student.id,
+                program_id=chosen_program_id,
+                employee_id=assigned_emp_id,
+                status="active"
+            )
+            db.add(enrollment)
+            db.flush()
+        else:
+            enrollment.status = "active"
+            if assigned_emp_id:
+                enrollment.employee_id = assigned_emp_id
+
+    # 3.5 Assign Interview Tool Kit if explicitly selected or referenced in application notes
+    target_tk = chosen_toolkit
+    if not target_tk and app.notes:
+        tk_id_match = re.search(r"\[Interview Kit:[^\]]*\(id:([^\)]+)\)\]", app.notes)
+        if tk_id_match:
+            tk_id = tk_id_match.group(1).strip()
+            target_tk = db.query(InterviewToolkit).filter(InterviewToolkit.id == tk_id).first()
+
+    if target_tk:
+        existing_tk_assign = db.query(InterviewToolkitAssignment).filter(
+            InterviewToolkitAssignment.toolkit_id == target_tk.id,
+            InterviewToolkitAssignment.student_id == student.id
+        ).first()
+        if not existing_tk_assign:
+            db.add(InterviewToolkitAssignment(
+                toolkit_id=target_tk.id,
+                student_id=student.id,
+                assigned_by_id=current_user.id
+            ))
+            db.flush()
+        tag = f"[Interview Kit: {target_tk.title} (id:{target_tk.id})]"
+        if not app.notes or f"(id:{target_tk.id})" not in app.notes:
+            app.notes = f"{tag}\n{app.notes}" if app.notes else tag
 
     # 4. Mark application approved
     app.status = "approved"
@@ -436,9 +492,11 @@ def approve_student_application(
     app.reviewed_by = current_user.id
     app.reviewed_at = datetime.utcnow()
     app.created_student_id = student.id
-    app.created_enrollment_id = enrollment.id
+    app.created_enrollment_id = enrollment.id if enrollment else None
 
     db.commit()
+
+    target_label = program.name if program else (f"{target_tk.title} (Interview Kit)" if target_tk else "Selected Course")
 
     log_audit(
         db=db,
@@ -446,14 +504,14 @@ def approve_student_application(
         action="APPROVE_STUDENT_APPLICATION",
         target_type="student_application",
         target_id=app.id,
-        details=f"Approved application for {student.full_name} ({student.email}) into {program.name}. Faculty: {assigned_emp_id or 'Unassigned'}"
+        details=f"Approved application for {student.full_name} ({student.email}) into {target_label}. Faculty: {assigned_emp_id or 'Unassigned'}"
     )
 
     return {
         "success": True,
-        "message": f"Successfully approved {student.full_name}! Account created, enrolled in {program.name}, and faculty assigned.",
+        "message": f"Successfully approved {student.full_name}! Account created and assigned to {target_label}.",
         "student_id": student.id,
-        "enrollment_id": enrollment.id
+        "enrollment_id": enrollment.id if enrollment else None
     }
 
 

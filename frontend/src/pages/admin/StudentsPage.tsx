@@ -6,7 +6,7 @@ import {
   ExternalLink, UserPlus, CreditCard, Award, GraduationCap, FileText,
   AlertCircle, X, CheckSquare, Sparkles, Send, RotateCw, Trash2
 } from 'lucide-react';
-import { studentsApi, programsApi, employeesApi } from '@/services/api';
+import { studentsApi, programsApi, interviewToolkitsApi, employeesApi } from '@/services/api';
 import {
   PageTitle, StatusBadge, EmptyState, LoadingState, ErrorState,
   Modal, ConfirmModal
@@ -94,6 +94,12 @@ export function StudentsPage() {
     queryFn: programsApi.list
   });
 
+  // Interview Tool Kits Query (for approval assignment & dropdowns)
+  const { data: interviewToolkits = [] } = useQuery({
+    queryKey: ['interview_toolkits'],
+    queryFn: interviewToolkitsApi.list
+  });
+
   // Employees Query (for Faculty assignment dropdown)
   const { data: employees = [] } = useQuery({
     queryKey: ['all_employees'],
@@ -162,6 +168,8 @@ export function StudentsPage() {
       queryClient.invalidateQueries({ queryKey: ['student_applications'] });
       queryClient.invalidateQueries({ queryKey: ['students'] });
       queryClient.invalidateQueries({ queryKey: ['enrollments'] });
+      queryClient.invalidateQueries({ queryKey: ['interview_toolkits'] });
+      queryClient.invalidateQueries({ queryKey: ['reviews_overview'] });
       queryClient.invalidateQueries({ queryKey: ['reviews_spreadsheet'] });
       setApproveModalApp(null);
       setApprovalToast(res.message || 'Application approved successfully!');
@@ -215,7 +223,11 @@ export function StudentsPage() {
 
   const handleOpenApproveModal = (app: any) => {
     setApproveModalApp(app);
-    setApproveProgramId(app.program_id || (programs[0]?.id || ''));
+    if (app.toolkit_id) {
+      setApproveProgramId(`toolkit:${app.toolkit_id}`);
+    } else {
+      setApproveProgramId(app.program_id || (programs[0]?.id || ''));
+    }
     setApproveEmployeeId('');
     setApproveAccessDuration('1_month');
     setApproveError('');
@@ -836,10 +848,10 @@ export function StudentsPage() {
               </div>
             </div>
 
-            {/* Automation Selection 1: Course to Enroll */}
+            {/* Automation Selection 1: Course / Interview Kit to Enroll */}
             <div>
               <label className="block text-xs font-bold text-[#23382e] mb-1">
-                Course / Program to Enroll *
+                Course / Program / Interview Kit to Enroll *
               </label>
               <select
                 required
@@ -847,15 +859,30 @@ export function StudentsPage() {
                 onChange={(e) => setApproveProgramId(e.target.value)}
                 className="field text-xs py-2 w-full font-semibold"
               >
-                <option value="">-- Choose Course to Enroll --</option>
-                {programs.map((p: any) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.code})
-                  </option>
-                ))}
+                <option value="">-- Choose Course or Interview Kit --</option>
+                {programs.length > 0 && (
+                  <optgroup label="Course Programs">
+                    {programs.map((p: any) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.code})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {interviewToolkits.length > 0 && (
+                  <optgroup label="Interview Tool Kits">
+                    {interviewToolkits.map((tk: any) => (
+                      <option key={tk.id} value={`toolkit:${tk.id}`}>
+                        {tk.title} (Interview Kit)
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               <span className="text-[10px] text-[#6d8276] mt-0.5 block">
-                Student will be actively enrolled in this program immediately upon approval.
+                {approveProgramId.startsWith('toolkit:')
+                  ? 'Student will be granted access to this Interview Tool Kit immediately upon approval.'
+                  : 'Student will be actively enrolled in this program immediately upon approval.'}
               </span>
             </div>
 

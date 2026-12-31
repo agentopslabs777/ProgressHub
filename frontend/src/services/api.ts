@@ -892,22 +892,27 @@ export const referralsApi = {
 
 // Reviews & Performance Spreadsheet
 export const reviewsApi = {
-  getOverview: (programId?: string) => {
-    const q = programId ? `?program_id=${programId}` : '';
-    return request<any>(`/reviews/overview${q}`);
+  getOverview: (programId?: string, toolkitId?: string) => {
+    const params = new URLSearchParams();
+    if (programId) params.append('program_id', programId);
+    if (toolkitId) params.append('toolkit_id', toolkitId);
+    const qs = params.toString();
+    return request<any>(`/reviews/overview${qs ? '?' + qs : ''}`);
   },
-  getSpreadsheet: (filters?: { program_id?: string; student_id?: string; search?: string; status_filter?: string }) => {
+  getSpreadsheet: (filters?: { program_id?: string; toolkit_id?: string; student_id?: string; search?: string; status_filter?: string }) => {
     const params = new URLSearchParams();
     if (filters?.program_id) params.append('program_id', filters.program_id);
+    if (filters?.toolkit_id) params.append('toolkit_id', filters.toolkit_id);
     if (filters?.student_id) params.append('student_id', filters.student_id);
     if (filters?.search) params.append('search', filters.search);
     if (filters?.status_filter) params.append('status_filter', filters.status_filter);
     const qs = params.toString();
     return request<any>(`/reviews/spreadsheet${qs ? '?' + qs : ''}`);
   },
-  getExportCsvUrl: (filters?: { program_id?: string; student_id?: string; search?: string; status_filter?: string }) => {
+  getExportCsvUrl: (filters?: { program_id?: string; toolkit_id?: string; student_id?: string; search?: string; status_filter?: string }) => {
     const params = new URLSearchParams();
     if (filters?.program_id) params.append('program_id', filters.program_id);
+    if (filters?.toolkit_id) params.append('toolkit_id', filters.toolkit_id);
     if (filters?.student_id) params.append('student_id', filters.student_id);
     if (filters?.search) params.append('search', filters.search);
     if (filters?.status_filter) params.append('status_filter', filters.status_filter);

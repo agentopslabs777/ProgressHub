@@ -12,7 +12,7 @@ from backend.app.db.session import get_db
 from backend.app.models.models import (
     Program, LearningTrack, LearningDay, Enrollment, DayProgress,
     ChecklistTemplateItem, DailyTask, LearningResource, Flashcard, User,
-    GoogleDriveSubmission
+    GoogleDriveSubmission, InterviewToolkit
 )
 from backend.app.schemas.schemas import (
     ProgramCreate, ProgramUpdate, ProgramResponse,
@@ -30,16 +30,36 @@ router = APIRouter(tags=["Programs"])
 def list_public_programs(
     db: Session = Depends(get_db)
 ):
-    """Public program listing for student self-registration form."""
+    """Public program & interview kit listing for student self-registration form."""
     programs = db.query(Program).order_by(Program.created_at.asc()).all()
-    return [{
+    results = [{
         "id": p.id,
         "name": p.name,
         "code": p.code,
         "description": p.description,
         "status": p.status,
-        "price": p.price
+        "price": p.price,
+        "item_type": "program",
     } for p in programs]
+
+    toolkits = (
+        db.query(InterviewToolkit)
+        .filter(func.lower(func.trim(InterviewToolkit.status)) == "published")
+        .order_by(InterviewToolkit.created_at.asc())
+        .all()
+    )
+    for tk in toolkits:
+        results.append({
+            "id": f"toolkit:{tk.id}",
+            "toolkit_id": tk.id,
+            "name": tk.title,
+            "code": "Interview Kit",
+            "description": tk.description,
+            "status": tk.status,
+            "price": 999,
+            "item_type": "interview_toolkit",
+        })
+    return results
 
 @router.get("/programs", response_model=List[dict])
 def list_programs(

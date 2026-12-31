@@ -1,6 +1,7 @@
 import io
 import csv
 from collections import defaultdict
+from datetime import datetime
 from typing import List, Optional, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
@@ -10,7 +11,9 @@ from backend.app.db.session import get_db
 from backend.app.models.models import (
     Enrollment, Program, LearningTrack, LearningDay, DayProgress,
     ChecklistTemplateItem, ChecklistCompletion, DailyTask, TaskSubmission,
-    GoogleDriveSubmission, User
+    GoogleDriveSubmission, User,
+    InterviewToolkit, InterviewToolkitAssignment, InterviewToolkitDay,
+    InterviewToolkitDayCompletion, InterviewToolkitModule,
 )
 from backend.app.permissions.permissions import get_current_user, require_employee, require_admin
 from backend.app.services.learning_engine import (
@@ -21,14 +24,299 @@ from backend.app.services.learning_engine import (
 
 router = APIRouter(prefix="/reviews", tags=["Student Reviews & Performance"])
 
+def _get_sorted_toolkit_days(tk: InterviewToolkit):
+    module_order_map = {m.id: (m.order_index, m.created_at) for m in tk.modules}
+    return sorted(
+        [d for d in tk.days if d.published],
+        key=lambda d: (
+            module_order_map.get(d.module_id, (10**9, d.created_at))[0] if d.module_id else 10**9,
+            d.day_number,
+            d.created_at,
+        ),
+    )
+
+
+def _get_toolkit_overview(db: Session, toolkit_id: str) -> dict:
+    tk = db.query(InterviewToolkit).filter(InterviewToolkit.id == toolkit_id).first()
+    if not tk:
+        raise HTTPException(status_code=404, detail="Interview Tool Kit not found")
+
+    assignments = (
+        db.query(InterviewToolkitAssignment)
+        .options(joinedload(InterviewToolkitAssignment.student))
+        .filter(InterviewToolkitAssignment.toolkit_id == tk.id)
+        .all()
+    )
+    published_days = _get_sorted_toolkit_days(tk)
+    day_ids = [d.id for d in published_days]
+    total_days = len(published_days)
+    total_modules = len(tk.modules)
+    total_resources = sum(len(d.items) for d in published_days)
+
+    student_ids = [a.student_id for a in assignments if a.student]
+    completed_by_student: Dict[str, int] = defaultdict(int)
+    if day_ids and student_ids:
+        for sid, _ in (
+            db.query(
+                InterviewToolkitDayCompletion.student_id,
+                InterviewToolkitDayCompletion.day_id,
+            )
+            .filter(
+                InterviewToolkitDayCompletion.day_id.in_(day_ids),
+                InterviewToolkitDayCompletion.student_id.in_(student_ids),
+            )
+            .all()
+        ):
+            completed_by_student[sid] += 1
+
+    total_students = len(student_ids)
+    active_students = sum(1 for a in assignments if a.student and a.student.status == "active")
+    progresses = [
+        round((completed_by_student.get(sid, 0) / total_days) * 100) if total_days > 0 else 0
+        for sid in student_ids
+    ]
+    avg_progress = round(sum(progresses) / len(progresses), 1) if progresses else 0.0
+
+    return {
+        "item_type": "interview_toolkit",
+        "total_students": total_students,
+        "active_students": active_students,
+        "avg_completion_rate": avg_progress,
+        "pending_reviews_count": 0,
+        "pending_task_submissions": 0,
+        "pending_drive_submissions": 0,
+        "total_days": total_days,
+        "total_modules": total_modules,
+        "total_resources": total_resources,
+    }
+
+
+def _get_toolkit_spreadsheet(
+    db: Session,
+    toolkit_id: str,
+    student_id: Optional[str] = None,
+    search: Optional[str] = None,
+    status_filter: Optional[str] = None,
+) -> dict:
+    tk = (
+        db.query(InterviewToolkit)
+        .options(
+            joinedload(InterviewToolkit.modules),
+            joinedload(InterviewToolkit.days).joinedload(InterviewToolkitDay.items),
+        )
+        .filter(InterviewToolkit.id == toolkit_id)
+        .first()
+    )
+    if not tk:
+        raise HTTPException(status_code=404, detail="Interview Tool Kit not found")
+
+    assignments = (
+        db.query(InterviewToolkitAssignment)
+        .options(
+            joinedload(InterviewToolkitAssignment.student),
+            joinedload(InterviewToolkitAssignment.assigned_by),
+        )
+        .filter(InterviewToolkitAssignment.toolkit_id == tk.id)
+        .all()
+    )
+
+    sorted_modules = sorted(tk.modules, key=lambda m: (m.order_index, m.created_at))
+    module_name_map = {m.id: m.name for m in sorted_modules}
+    sorted_days = _get_sorted_toolkit_days(tk)
+    day_ids = [d.id for d in sorted_days]
+    total_days = len(sorted_days)
+
+    student_ids = [a.student_id for a in assignments if a.student]
+    completions_by_student: Dict[str, Dict[str, datetime]] = defaultdict(dict)
+    if day_ids and student_ids:
+        for c in (
+            db.query(InterviewToolkitDayCompletion)
+            .filter(
+                InterviewToolkitDayCompletion.day_id.in_(day_ids),
+                InterviewToolkitDayCompletion.student_id.in_(student_ids),
+            )
+            .all()
+        ):
+            completions_by_student[c.student_id][c.day_id] = c.completed_at
+
+    enrolled_students = []
+    seen_ids = set()
+    for a in assignments:
+        stu = a.student
+        if not stu or stu.id in seen_ids:
+            continue
+        seen_ids.add(stu.id)
+        done_count = len(completions_by_student.get(stu.id, {}))
+        progress_pct = round((done_count / total_days) * 100) if total_days > 0 else 0
+        enrolled_students.append({
+            "id": stu.id,
+            "name": stu.full_name,
+            "email": stu.email,
+            "program_id": None,
+            "toolkit_id": tk.id,
+            "enrollment_id": a.id,
+            "status": stu.status,
+            "progress": progress_pct,
+            "completed_days": done_count,
+            "total_days": total_days,
+            "teacher_name": a.assigned_by.full_name if a.assigned_by else "Admin",
+        })
+    enrolled_students.sort(key=lambda s: s["name"].lower())
+
+    columns = [
+        {"key": "student_name", "label": "Student Name", "fixed": True},
+        {"key": "student_email", "label": "Email", "fixed": True},
+        {"key": "teacher_name", "label": "Assigned By"},
+        {"key": "enrollment_status", "label": "Status"},
+        {"key": "overall_progress", "label": "Overall Progress"},
+        {"key": "completed_days", "label": "Days Completed"},
+    ]
+    for idx, d in enumerate(sorted_days):
+        col_key = f"tk_day_{idx + 1}_status"
+        mod_prefix = f"{module_name_map[d.module_id]} - " if d.module_id and d.module_id in module_name_map else ""
+        columns.append({
+            "key": col_key,
+            "label": f"{mod_prefix}Day {d.day_number}: {d.title}",
+            "day_id": d.id,
+        })
+
+    filtered_assignments = assignments
+    if status_filter:
+        filtered_assignments = [a for a in filtered_assignments if a.student and a.student.status == status_filter]
+    if student_id:
+        filtered_assignments = [a for a in filtered_assignments if a.student_id == student_id]
+
+    search_lower = search.lower() if search else None
+    rows = []
+    for a in filtered_assignments:
+        stu = a.student
+        if not stu:
+            continue
+        if search_lower and search_lower not in stu.full_name.lower() and search_lower not in stu.email.lower():
+            continue
+        stu_done = completions_by_student.get(stu.id, {})
+        done_count = len(stu_done)
+        progress_pct = round((done_count / total_days) * 100) if total_days > 0 else 0
+        row: Dict[str, Any] = {
+            "enrollment_id": a.id,
+            "student_id": stu.id,
+            "student_name": stu.full_name,
+            "student_email": stu.email,
+            "teacher_name": a.assigned_by.full_name if a.assigned_by else "Admin",
+            "enrollment_status": stu.status,
+            "overall_progress": f"{progress_pct}%",
+            "completed_days": f"{done_count}/{total_days}",
+        }
+        prev_completed_by_group: Dict[Optional[str], bool] = {}
+        for idx, d in enumerate(sorted_days):
+            is_comp = d.id in stu_done
+            prev_comp = prev_completed_by_group.get(d.module_id, True)
+            row[f"tk_day_{idx + 1}_status"] = "Completed" if is_comp else ("In Progress" if prev_comp else "Locked")
+            prev_completed_by_group[d.module_id] = is_comp
+        rows.append(row)
+
+    # Module-grouped progress structure for the selected student (or overall if none selected)
+    selected_done = completions_by_student.get(student_id, {}) if student_id else {}
+    toolkit_modules = []
+    day_payloads_by_group: Dict[Optional[str], List[dict]] = defaultdict(list)
+    prev_completed_by_group: Dict[Optional[str], bool] = {}
+
+    for d in sorted_days:
+        group_key = d.module_id if d.module_id in module_name_map else None
+        group_name = module_name_map.get(group_key, "General")
+        is_comp = d.id in selected_done
+        prev_comp = prev_completed_by_group.get(group_key, True)
+        completed_at = selected_done.get(d.id)
+        sorted_items = sorted(d.items, key=lambda it: it.display_order)
+        day_payload = {
+            "id": d.id,
+            "day_number": d.day_number,
+            "title": d.title,
+            "description": d.description,
+            "trackId": group_key or "general",
+            "trackName": group_name,
+            "completed": is_comp,
+            "is_completed": is_comp,
+            "is_unlocked": True if (not student_id or prev_comp) else False,
+            "completed_at": completed_at.isoformat() if completed_at else None,
+            "items_count": len(sorted_items),
+            "items": [
+                {
+                    "id": it.id,
+                    "item_type": it.item_type,
+                    "title": it.title,
+                    "url": it.url,
+                    "notes": it.notes,
+                }
+                for it in sorted_items
+            ],
+        }
+        day_payloads_by_group[group_key].append(day_payload)
+        prev_completed_by_group[group_key] = is_comp
+
+    for m in sorted_modules:
+        m_days = day_payloads_by_group.get(m.id, [])
+        toolkit_modules.append({
+            "trackId": m.id,
+            "id": m.id,
+            "name": m.name,
+            "totalDays": len(m_days),
+            "completedDays": sum(1 for d in m_days if d["completed"]),
+            "days": m_days,
+        })
+    if day_payloads_by_group.get(None):
+        g_days = day_payloads_by_group[None]
+        toolkit_modules.append({
+            "trackId": "general",
+            "id": "general",
+            "name": "General",
+            "totalDays": len(g_days),
+            "completedDays": sum(1 for d in g_days if d["completed"]),
+            "days": g_days,
+        })
+
+    student_day_rows = []
+    if student_id:
+        for mod in toolkit_modules:
+            for d in mod["days"]:
+                st = "Completed" if d["completed"] else ("In Progress" if d["is_unlocked"] else "Locked")
+                res_summary = ", ".join(it["title"] for it in d["items"]) if d["items"] else "None"
+                student_day_rows.append({
+                    "day_id": d["id"],
+                    "day_number": d["day_number"],
+                    "submodule_name": f"Day {d['day_number']}: {d['title']}",
+                    "track_name": mod["name"],
+                    "status": st,
+                    "completed_at": d["completed_at"] or "",
+                    "resources": res_summary,
+                })
+
+    return {
+        "item_type": "interview_toolkit",
+        "toolkit_id": tk.id,
+        "program_id": None,
+        "program_name": tk.title,
+        "columns": columns,
+        "rows": rows,
+        "total_rows": len(rows),
+        "enrolled_students": enrolled_students,
+        "student_day_rows": student_day_rows,
+        "toolkit_modules": toolkit_modules,
+    }
+
+
 @router.get("/overview", response_model=dict)
 def get_performance_overview(
     program_id: Optional[str] = None,
+    toolkit_id: Optional[str] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     if current_user.role not in ("admin", "employee"):
         raise HTTPException(status_code=403, detail="Access denied")
+
+    if toolkit_id:
+        return _get_toolkit_overview(db, toolkit_id)
 
     enr_query = db.query(Enrollment)
     if current_user.role == "employee":
@@ -74,6 +362,7 @@ def get_performance_overview(
 @router.get("/spreadsheet", response_model=dict)
 def get_performance_spreadsheet(
     program_id: Optional[str] = None,
+    toolkit_id: Optional[str] = None,
     student_id: Optional[str] = None,
     search: Optional[str] = None,
     status_filter: Optional[str] = None,
@@ -82,6 +371,15 @@ def get_performance_spreadsheet(
 ):
     if current_user.role not in ("admin", "employee"):
         raise HTTPException(status_code=403, detail="Access denied")
+
+    if toolkit_id:
+        return _get_toolkit_spreadsheet(
+            db=db,
+            toolkit_id=toolkit_id,
+            student_id=student_id,
+            search=search,
+            status_filter=status_filter,
+        )
 
     # If program not specified, pick the first published or available program
     if not program_id:
@@ -398,6 +696,7 @@ def get_performance_spreadsheet(
 @router.get("/spreadsheet/export")
 def export_performance_csv(
     program_id: Optional[str] = None,
+    toolkit_id: Optional[str] = None,
     student_id: Optional[str] = None,
     search: Optional[str] = None,
     status_filter: Optional[str] = None,
@@ -409,6 +708,7 @@ def export_performance_csv(
 
     data = get_performance_spreadsheet(
         program_id=program_id,
+        toolkit_id=toolkit_id,
         student_id=student_id,
         search=search,
         status_filter=status_filter,
@@ -423,8 +723,20 @@ def export_performance_csv(
     output = io.StringIO()
     writer = csv.writer(output)
 
-    # If exporting for a specific student, write the dedicated 5-column Day-by-Day worksheet
-    if student_id and student_day_rows:
+    # If exporting for a specific student on an Interview Tool Kit
+    if toolkit_id and student_id and student_day_rows:
+        headers = ["Module", "Day / Topic", "Status", "Completed At", "Resources"]
+        writer.writerow(headers)
+        for r in student_day_rows:
+            writer.writerow([
+                r.get("track_name", ""),
+                r.get("submodule_name", ""),
+                r.get("status", ""),
+                r.get("completed_at", ""),
+                r.get("resources", ""),
+            ])
+    # If exporting for a specific student on a Program, write the dedicated 5-column Day-by-Day worksheet
+    elif student_id and student_day_rows:
         headers = ["Submodule Name", "Status", "Quiz Marks", "Assignment Link", "Faculty Review"]
         writer.writerow(headers)
         for r in student_day_rows:

@@ -220,11 +220,28 @@ export function PublicRegisterPage() {
                     className="field pl-9 text-xs py-2 w-full font-semibold"
                   >
                     <option value="">-- Choose Course Program --</option>
-                    {programs.map((p: any) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.code}) — {p.price ? `₹${p.price}` : 'Free'}
-                      </option>
-                    ))}
+                    {programs.some((p: any) => p.item_type !== 'interview_toolkit') && (
+                      <optgroup label="Course Programs">
+                        {programs
+                          .filter((p: any) => p.item_type !== 'interview_toolkit')
+                          .map((p: any) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} ({p.code}) — {p.price ? `₹${p.price}` : 'Free'}
+                            </option>
+                          ))}
+                      </optgroup>
+                    )}
+                    {programs.some((p: any) => p.item_type === 'interview_toolkit') && (
+                      <optgroup label="Interview Tool Kits">
+                        {programs
+                          .filter((p: any) => p.item_type === 'interview_toolkit')
+                          .map((tk: any) => (
+                            <option key={tk.id} value={tk.id}>
+                              {tk.name} ({tk.code || 'Interview Kit'}) — ₹{tk.price || 999}
+                            </option>
+                          ))}
+                      </optgroup>
+                    )}
                   </select>
                 </div>
                 {selectedProgramObj && (

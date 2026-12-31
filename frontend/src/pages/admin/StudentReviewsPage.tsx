@@ -6,7 +6,7 @@ import {
   X, ChevronRight, GraduationCap, BookOpen, Award, ExternalLink,
   Check, Lock, ChevronDown, ChevronUp, Layers, Edit3
 } from 'lucide-react';
-import { reviewsApi, programsApi, studentApi, submissionsApi } from '@/services/api';
+import { reviewsApi, programsApi, interviewToolkitsApi, studentApi, submissionsApi } from '@/services/api';
 import { PageTitle, StatusBadge, EmptyState, LoadingState, ErrorState } from '@/components/common/UIComponents';
 
 interface AdminDayReviewCardProps {
@@ -309,6 +309,7 @@ function AdminDayReviewCard({ day, studentId, onReviewSaved }: AdminDayReviewCar
 export function StudentReviewsPage() {
   const queryClient = useQueryClient();
   const [selectedProgramId, setSelectedProgramId] = useState<string>('');
+  const [selectedToolkitId, setSelectedToolkitId] = useState<string>('');
   const [selectedStudentId, setSelectedStudentId] = useState<string>('');
   const [selectedTrackId, setSelectedTrackId] = useState<string>('ALL');
   const [search, setSearch] = useState('');
@@ -316,30 +317,40 @@ export function StudentReviewsPage() {
   const [searchDropdownOpen, setSearchDropdownOpen] = useState(false);
   const [viewMode, setViewMode] = useState<'spreadsheet' | 'vertical'>('spreadsheet');
 
+  const isToolkitSelected = !!selectedToolkitId;
+  const selectedSourceValue = selectedToolkitId ? `toolkit:${selectedToolkitId}` : selectedProgramId;
+
   // Fetch available programs for dropdown
   const { data: programs = [] } = useQuery({
     queryKey: ['programs_for_reviews'],
     queryFn: programsApi.list
   });
 
+  // Fetch available interview tool kits for dropdown
+  const { data: interviewToolkits = [] } = useQuery({
+    queryKey: ['interview_toolkits_for_reviews'],
+    queryFn: interviewToolkitsApi.list
+  });
+
   // Automatically select first program if none chosen yet
   useEffect(() => {
-    if (!selectedProgramId && programs.length > 0) {
+    if (!selectedProgramId && !selectedToolkitId && programs.length > 0) {
       setSelectedProgramId(programs[0].id);
     }
-  }, [programs, selectedProgramId]);
+  }, [programs, selectedProgramId, selectedToolkitId]);
 
   // Fetch performance metrics overview
   const { data: overview } = useQuery({
-    queryKey: ['reviews_overview', selectedProgramId],
-    queryFn: () => reviewsApi.getOverview(selectedProgramId || undefined)
+    queryKey: ['reviews_overview', selectedProgramId, selectedToolkitId],
+    queryFn: () => reviewsApi.getOverview(selectedProgramId || undefined, selectedToolkitId || undefined)
   });
 
   // Fetch spreadsheet data with placeholderData so data doesn't flicker away
   const { data: sheetData, isLoading: sheetLoading, isError, refetch } = useQuery({
-    queryKey: ['reviews_spreadsheet', selectedProgramId, selectedStudentId, search, statusFilter],
+    queryKey: ['reviews_spreadsheet', selectedProgramId, selectedToolkitId, selectedStudentId, search, statusFilter],
     queryFn: () => reviewsApi.getSpreadsheet({
-      program_id: selectedProgramId || undefined,
+      program_id: isToolkitSelected ? undefined : (selectedProgramId || undefined),
+      toolkit_id: selectedToolkitId || undefined,
       student_id: (selectedStudentId && selectedStudentId !== 'ALL') ? selectedStudentId : undefined,
       search: search || undefined,
       status_filter: statusFilter || undefined
@@ -396,12 +407,17 @@ export function StudentReviewsPage() {
       if (!targetProgId || !currentStudent?.id) return Promise.resolve([]);
       return studentApi.getProgramProgress(targetProgId, currentStudent.id);
     },
-    enabled: !!targetProgId && !!currentStudent?.id,
+    enabled: !isToolkitSelected && !!targetProgId && !!currentStudent?.id,
     staleTime: 30000
   });
 
+  const activeModules: any[] = isToolkitSelected
+    ? (sheetData?.toolkit_modules || [])
+    : adminStudentProgress;
+  const isDetailLoading = isToolkitSelected ? sheetLoading : isAdminProgLoading;
+
   const allAdminDays: any[] = [];
-  adminStudentProgress.forEach((track: any) => {
+  activeModules.forEach((track: any) => {
     const tId = track.trackId || track.track_id || track.id;
     if (track.days) {
       track.days.forEach((day: any) => {
@@ -431,7 +447,8 @@ export function StudentReviewsPage() {
 
   const handleExportCsv = () => {
     const url = reviewsApi.getExportCsvUrl({
-      program_id: selectedProgramId || undefined,
+      program_id: isToolkitSelected ? undefined : (selectedProgramId || undefined),
+      toolkit_id: selectedToolkitId || undefined,
       student_id: (selectedStudentId && selectedStudentId !== 'ALL') ? selectedStudentId : undefined,
       search: search || undefined,
       status_filter: statusFilter || undefined
@@ -464,10 +481,12 @@ export function StudentReviewsPage() {
         }
       />
 
-      {/* Program Overview Metrics Cards */}
+      {/* Program / Interview Kit Overview Metrics Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="panel p-4 bg-white border border-[#e4ebe4]">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#73847c] block">Total Enrolled</span>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#73847c] block">
+            {isToolkitSelected ? 'Total Assigned' : 'Total Enrolled'}
+          </span>
           <div className="mt-1 flex items-baseline justify-between">
             <span className="text-2xl font-black text-[#21342c]">{overview?.total_students ?? 0}</span>
             <span className="text-xs text-[#52655c] font-medium">{overview?.active_students ?? 0} active</span>
@@ -478,23 +497,37 @@ export function StudentReviewsPage() {
           <span className="text-[11px] font-bold uppercase tracking-wider text-[#73847c] block">Average Completion</span>
           <div className="mt-1 flex items-baseline justify-between">
             <span className="text-2xl font-black text-[#285d47]">{overview?.avg_completion_rate ?? 0}%</span>
-            <span className="text-xs text-[#73847c]">Curriculum progress</span>
+            <span className="text-xs text-[#73847c]">
+              {isToolkitSelected ? 'Interview Kit progress' : 'Curriculum progress'}
+            </span>
           </div>
         </div>
 
         <div className="panel p-4 bg-white border border-[#e4ebe4]">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#73847c] block">Submissions Pending</span>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#73847c] block">
+            {isToolkitSelected ? 'Published Days' : 'Submissions Pending'}
+          </span>
           <div className="mt-1 flex items-baseline justify-between">
-            <span className="text-2xl font-black text-[#b5583b]">{overview?.pending_reviews_count ?? 0}</span>
-            <span className="text-xs text-[#9c693a] font-medium">Awaiting evaluation</span>
+            <span className={`text-2xl font-black ${isToolkitSelected ? 'text-[#21342c]' : 'text-[#b5583b]'}`}>
+              {isToolkitSelected ? (overview?.total_days ?? 0) : (overview?.pending_reviews_count ?? 0)}
+            </span>
+            <span className={`text-xs font-medium ${isToolkitSelected ? 'text-[#52655c]' : 'text-[#9c693a]'}`}>
+              {isToolkitSelected ? `${overview?.total_modules ?? 0} module(s)` : 'Awaiting evaluation'}
+            </span>
           </div>
         </div>
 
         <div className="panel p-4 bg-white border border-[#e4ebe4]">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[#73847c] block">Student Uploaded Links</span>
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#73847c] block">
+            {isToolkitSelected ? 'Toolkit Resources' : 'Student Uploaded Links'}
+          </span>
           <div className="mt-1 flex items-baseline justify-between">
-            <span className="text-2xl font-black text-[#2f5e82]">{overview?.pending_drive_submissions ?? 0}</span>
-            <span className="text-xs text-[#5f7480]">Ready for score</span>
+            <span className="text-2xl font-black text-[#2f5e82]">
+              {isToolkitSelected ? (overview?.total_resources ?? 0) : (overview?.pending_drive_submissions ?? 0)}
+            </span>
+            <span className="text-xs text-[#5f7480]">
+              {isToolkitSelected ? 'Links & study items' : 'Ready for score'}
+            </span>
           </div>
         </div>
       </div>
@@ -503,15 +536,22 @@ export function StudentReviewsPage() {
       <div className="panel p-4 bg-white border border-[#e4ebe4]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[280px]">
-            {/* Program Selector */}
-            <div className="min-w-[190px]">
+            {/* Program / Interview Kit Selector */}
+            <div className="min-w-[210px]">
               <label className="text-[10px] font-bold uppercase tracking-wider text-[#72837b] block mb-1">
-                Program
+                Program / Interview Kit
               </label>
               <select
-                value={selectedProgramId}
+                value={selectedSourceValue}
                 onChange={(e) => {
-                  setSelectedProgramId(e.target.value);
+                  const val = e.target.value;
+                  if (val.startsWith('toolkit:')) {
+                    setSelectedToolkitId(val.slice('toolkit:'.length));
+                    setSelectedProgramId('');
+                  } else {
+                    setSelectedToolkitId('');
+                    setSelectedProgramId(val);
+                  }
                   setSelectedStudentId('');
                   setSelectedTrackId('ALL');
                   setSearch('');
@@ -519,11 +559,24 @@ export function StudentReviewsPage() {
                 className="field text-xs py-1.5 w-full font-medium"
               >
                 <option value="">All Programs / Default Program</option>
-                {programs.map((p: any) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.code})
-                  </option>
-                ))}
+                {programs.length > 0 && (
+                  <optgroup label="Programs">
+                    {programs.map((p: any) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.code})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {interviewToolkits.length > 0 && (
+                  <optgroup label="Interview Tool Kits">
+                    {interviewToolkits.map((tk: any) => (
+                      <option key={tk.id} value={`toolkit:${tk.id}`}>
+                        {tk.title} (Interview Kit)
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
             </div>
 
@@ -540,7 +593,7 @@ export function StudentReviewsPage() {
                 <option value="">-- Choose a Student to View --</option>
                 <option value="ALL">👥 All Students (Show All in Table)</option>
                 {enrolledStudents.length > 0 && (
-                  <optgroup label="Enrolled Students">
+                  <optgroup label={isToolkitSelected ? 'Assigned Students' : 'Enrolled Students'}>
                     {enrolledStudents.map((s: any) => (
                       <option key={s.id} value={s.id}>
                         {s.name} ({s.email}) — {s.progress}%
@@ -552,7 +605,7 @@ export function StudentReviewsPage() {
             </div>
 
             {/* Module Selector Dropdown */}
-            {adminStudentProgress.length > 0 && (
+            {activeModules.length > 0 && (
               <div className="min-w-[190px]">
                 <label className="text-[10px] font-bold uppercase tracking-wider text-[#72837b] block mb-1">
                   Module / Subject
@@ -562,10 +615,10 @@ export function StudentReviewsPage() {
                   onChange={(e) => setSelectedTrackId(e.target.value)}
                   className="field text-xs py-1.5 w-full font-semibold text-[#1f3128] border-[#a9c9b6] bg-[#f8fbf9]"
                 >
-                  <option value="ALL">🌐 All Modules ({adminStudentProgress.length})</option>
-                  {adminStudentProgress.map((track: any) => (
+                  <option value="ALL">🌐 All Modules ({activeModules.length})</option>
+                  {activeModules.map((track: any) => (
                     <option key={track.trackId || track.id} value={track.trackId || track.id}>
-                      {track.name} ({track.days?.length || 0} submodules)
+                      {track.name} ({track.days?.length || 0} {isToolkitSelected ? 'days' : 'submodules'})
                     </option>
                   ))}
                 </select>
@@ -666,7 +719,7 @@ export function StudentReviewsPage() {
 
           <div className="self-end pb-1.5">
             <span className="text-xs text-[#6e7e76] font-medium">
-              Showing <strong className="text-[#23352e]">{enrolledStudents.length || rows.length}</strong> enrolled student(s)
+              Showing <strong className="text-[#23352e]">{enrolledStudents.length || rows.length}</strong> {isToolkitSelected ? 'assigned' : 'enrolled'} student(s)
             </span>
           </div>
         </div>
@@ -686,7 +739,7 @@ export function StudentReviewsPage() {
                   {currentStudent.status}
                 </span>
                 <span className="text-xs text-[#526a5e] font-medium">
-                  • Instructor: <strong className="text-[#21352a]">{currentStudent.teacher_name || 'Unassigned'}</strong>
+                  • {isToolkitSelected ? 'Assigned by' : 'Instructor'}: <strong className="text-[#21352a]">{currentStudent.teacher_name || 'Unassigned'}</strong>
                 </span>
               </div>
               <p className="text-xs text-[#526a5e] mt-0.5">{currentStudent.email}</p>
@@ -728,7 +781,7 @@ export function StudentReviewsPage() {
                 viewMode === 'spreadsheet' ? 'bg-[#255e46] text-white shadow-xs' : 'text-[#5a6e63] hover:text-[#21352d]'
               }`}
             >
-              <FileSpreadsheet size={14} /> Spreadsheet View (5 Columns)
+              <FileSpreadsheet size={14} /> Spreadsheet View ({isToolkitSelected ? '4 Columns' : '5 Columns'})
             </button>
             <button
               type="button"
@@ -741,37 +794,43 @@ export function StudentReviewsPage() {
             </button>
           </div>
           <span className="text-[11px] text-[#697c72]">
-            {viewMode === 'spreadsheet'
-              ? 'Displaying 5-Column Day Worksheet: Submodule Name | Status | Quiz Marks | Assignment Link | Faculty Review'
-              : 'Displaying sequential daily learning progression & grading cards'}
+            {isToolkitSelected
+              ? (viewMode === 'spreadsheet'
+                ? 'Displaying Interview Kit Worksheet: Day / Topic | Status | Resources | Completed At'
+                : 'Displaying sequential Interview Kit daily topics & study resources')
+              : (viewMode === 'spreadsheet'
+                ? 'Displaying 5-Column Day Worksheet: Submodule Name | Status | Quiz Marks | Assignment Link | Faculty Review'
+                : 'Displaying sequential daily learning progression & grading cards')}
           </span>
         </div>
       )}
 
-      {/* 1. SPREADSHEET 5-COLUMN VIEW (When a student is picked and viewMode === 'spreadsheet') */}
+      {/* 1. SPREADSHEET VIEW (When a student is picked and viewMode === 'spreadsheet') */}
       {currentStudent && viewMode === 'spreadsheet' && (
         <div className="panel overflow-hidden bg-white border border-[#e4ebe4]">
           <div className="p-3.5 bg-[#f4f7f4] border-b border-[#d8e2d9] flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="text-xs font-bold text-[#1d2f26] flex items-center gap-1.5">
                 <FileSpreadsheet size={15} className="text-[#285d47]" />
-                Curriculum Progression Worksheet · {currentStudent.name}
+                {isToolkitSelected ? 'Interview Kit Progression Worksheet' : 'Curriculum Progression Worksheet'} · {currentStudent.name}
               </h4>
               <span className="text-[11px] text-[#63766d]">
-                Submodule Name · Status · Quiz Marks · Assignment Link · Faculty Review
+                {isToolkitSelected
+                  ? 'Day / Topic · Status · Resources · Completed At'
+                  : 'Submodule Name · Status · Quiz Marks · Assignment Link · Faculty Review'}
               </span>
             </div>
             <span className="text-[11px] font-semibold text-[#285d47] bg-[#e5f4eb] px-2.5 py-1 rounded-full border border-[#bde4ce]">
-              {displayedAdminDays.length} Submodules / Days
+              {displayedAdminDays.length} {isToolkitSelected ? 'Days' : 'Submodules / Days'}
             </span>
           </div>
 
-          {/* INTERACTIVE MODULE TABS (Python, AWS, C...) */}
-          {adminStudentProgress.length > 0 && (
+          {/* INTERACTIVE MODULE TABS */}
+          {activeModules.length > 0 && (
             <div className="p-3 bg-[#f3f7f4] border-b border-[#d8e4dc] flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#4d6657] mr-1 flex items-center gap-1">
-                  <Layers size={13} className="text-[#255f46]" /> Course Modules:
+                  <Layers size={13} className="text-[#255f46]" /> {isToolkitSelected ? 'Toolkit Modules:' : 'Course Modules:'}
                 </span>
                 <button
                   type="button"
@@ -788,11 +847,11 @@ export function StudentReviewsPage() {
                   </span>
                 </button>
 
-                {adminStudentProgress.map((track: any) => {
+                {activeModules.map((track: any) => {
                   const tId = track.trackId || track.track_id || track.id;
                   const isSelected = selectedTrackId === tId;
                   const totalDays = track.totalDays || track.days?.length || 0;
-                  const completedDays = track.completedDays || track.days?.filter((d: any) => d.completed || d.is_completed).length || 0;
+                  const completedDays = track.completedDays ?? track.days?.filter((d: any) => d.completed || d.is_completed).length ?? 0;
                   return (
                     <button
                       key={tId}
@@ -806,7 +865,7 @@ export function StudentReviewsPage() {
                     >
                       <span>{track.name}</span>
                       <span className={`text-[10px] px-2 py-0.5 rounded-full font-extrabold ${isSelected ? 'bg-white/25 text-white' : 'bg-[#e5f1ea] text-[#1e583f]'}`}>
-                        {completedDays}/{totalDays} Submodules
+                        {completedDays}/{totalDays} {isToolkitSelected ? 'Days' : 'Submodules'}
                       </span>
                     </button>
                   );
@@ -814,21 +873,115 @@ export function StudentReviewsPage() {
               </div>
 
               <div className="text-[11px] font-semibold text-[#375a48] bg-white px-3 py-1 rounded-lg border border-[#cfe0d5]">
-                Showing <span className="font-bold text-[#1f4a36]">{displayedAdminDays.length}</span> submodules
+                Showing <span className="font-bold text-[#1f4a36]">{displayedAdminDays.length}</span> {isToolkitSelected ? 'days' : 'submodules'}
                 {selectedTrackId !== 'ALL' && (
-                  <span> in <span className="font-bold text-[#235842]">{adminStudentProgress.find((t: any) => (t.trackId || t.track_id || t.id) === selectedTrackId)?.name}</span></span>
+                  <span> in <span className="font-bold text-[#235842]">{activeModules.find((t: any) => (t.trackId || t.track_id || t.id) === selectedTrackId)?.name}</span></span>
                 )}
               </div>
             </div>
           )}
 
-          {isAdminProgLoading ? (
+          {isDetailLoading ? (
             <div className="p-12">
-              <LoadingState label="Loading student curriculum progress and evaluation records..." />
+              <LoadingState label={isToolkitSelected ? 'Loading Interview Kit progress...' : 'Loading student curriculum progress and evaluation records...'} />
             </div>
           ) : displayedAdminDays.length === 0 ? (
             <div className="p-10 text-center text-xs text-[#6e7e76]">
-              No curriculum days configured yet for this module.
+              {isToolkitSelected
+                ? 'No published days configured yet for this Interview Kit module.'
+                : 'No curriculum days configured yet for this module.'}
+            </div>
+          ) : isToolkitSelected ? (
+            <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
+              <table className="w-full text-left text-xs border-collapse min-w-[780px]">
+                <thead className="sticky top-0 bg-[#eef4f0] z-10 border-b border-[#cbdad0]">
+                  <tr>
+                    <th className="px-4 py-3 font-bold text-[#23352e] border-r border-[#d4e3d8] w-[34%]">
+                      Day / Topic
+                    </th>
+                    <th className="px-4 py-3 font-bold text-[#23352e] border-r border-[#d4e3d8] w-[16%] text-center">
+                      Status
+                    </th>
+                    <th className="px-4 py-3 font-bold text-[#23352e] border-r border-[#d4e3d8] w-[32%]">
+                      Resources
+                    </th>
+                    <th className="px-4 py-3 font-bold text-[#23352e] w-[18%]">
+                      Completed At
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#ebf1eb]">
+                  {displayedAdminDays.map((d: any) => {
+                    const isCompleted = d.completed || d.is_completed;
+                    const isUnlocked = d.is_unlocked;
+                    const items: any[] = d.items || [];
+                    return (
+                      <tr key={d.id} className="hover:bg-[#f9fbf9] transition">
+                        <td className="px-4 py-3.5 border-r border-[#ebf1eb]">
+                          <span className="font-bold text-xs text-[#1e293b] block">
+                            Day {d.day_number}: {d.title}
+                          </span>
+                          <span className="text-[11px] text-[#64748b] block mt-0.5">
+                            {d.trackName}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5 border-r border-[#ebf1eb] text-center">
+                          {isCompleted ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#166534] bg-[#dcfce7] px-2.5 py-1 rounded-full border border-[#86efac]">
+                              <CheckCircle2 size={12} /> Completed
+                            </span>
+                          ) : isUnlocked ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1e40af] bg-[#dbeafe] px-2.5 py-1 rounded-full border border-[#93c5fd]">
+                              <Clock size={12} /> In Progress
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#64748b] bg-[#f1f5f9] px-2.5 py-1 rounded-full border border-[#cbd5e1]">
+                              <Lock size={12} /> Locked
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 border-r border-[#ebf1eb]">
+                          {items.length === 0 ? (
+                            <span className="text-xs text-slate-400 italic">No resources</span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1.5">
+                              {items.map((it: any) =>
+                                it.url ? (
+                                  <a
+                                    key={it.id}
+                                    href={it.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#0047ba] hover:underline bg-[#eff6ff] hover:bg-[#dbeafe] px-2 py-0.5 rounded border border-[#bfdbfe] transition"
+                                  >
+                                    <ExternalLink size={10} /> {it.title}
+                                  </a>
+                                ) : (
+                                  <span
+                                    key={it.id}
+                                    className="inline-flex items-center text-[11px] font-medium text-[#334155] bg-[#f1f5f9] px-2 py-0.5 rounded border border-[#e2e8f0]"
+                                  >
+                                    {it.title}
+                                  </span>
+                                )
+                              )}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-[#475569]">
+                          {d.completed_at ? (
+                            <span className="font-medium text-[#166534]">
+                              {new Date(d.completed_at).toLocaleDateString()}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400 italic">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           ) : (
             <div className="overflow-x-auto max-h-[650px] overflow-y-auto">
@@ -1047,13 +1200,13 @@ export function StudentReviewsPage() {
           <div className="flex items-center justify-between px-1">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#45574f] flex items-center gap-1.5">
               <BookOpen size={14} className="text-[#285d47]" />
-              Student Curriculum Progression ({displayedAdminDays.length} Submodules)
+              {isToolkitSelected ? 'Interview Kit Progression' : 'Student Curriculum Progression'} ({displayedAdminDays.length} {isToolkitSelected ? 'Days' : 'Submodules'})
               {selectedTrackId !== 'ALL' && (
-                <span className="text-[#255e46] font-normal"> · {adminStudentProgress.find((t: any) => (t.trackId || t.track_id || t.id) === selectedTrackId)?.name}</span>
+                <span className="text-[#255e46] font-normal"> · {activeModules.find((t: any) => (t.trackId || t.track_id || t.id) === selectedTrackId)?.name}</span>
               )}
             </h3>
             <span className="text-[11px] text-[#6e7e76]">
-              Sequential Day-by-Day Progress & Evidence Evaluations
+              {isToolkitSelected ? 'Sequential Day-by-Day Completion & Study Resources' : 'Sequential Day-by-Day Progress & Evidence Evaluations'}
             </span>
           </div>
 
@@ -1067,7 +1220,7 @@ export function StudentReviewsPage() {
                     key={d.id}
                     type="button"
                     onClick={() => {
-                      document.getElementById(`day-card-${d.day_number || d.dayNumber}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      document.getElementById(`day-card-${d.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                     }}
                     className={`px-2 py-0.5 rounded text-[11px] font-bold transition flex items-center gap-1 border shrink-0 ${
                       d.completed || d.is_completed
@@ -1083,12 +1236,90 @@ export function StudentReviewsPage() {
             </div>
           )}
 
-          {isAdminProgLoading ? (
-            <LoadingState label="Loading student curriculum days and submissions..." />
+          {isDetailLoading ? (
+            <LoadingState label={isToolkitSelected ? 'Loading Interview Kit days...' : 'Loading student curriculum days and submissions...'} />
           ) : displayedAdminDays.length === 0 ? (
             <div className="panel p-8 bg-white border border-[#e2e8e2] text-center text-xs text-[#718279] rounded-2xl">
-              No curriculum submodules configured yet for this module.
+              {isToolkitSelected ? 'No published days configured yet for this module.' : 'No curriculum submodules configured yet for this module.'}
             </div>
+          ) : isToolkitSelected ? (
+            displayedAdminDays.map((d: any) => {
+              const isCompleted = d.completed || d.is_completed;
+              const isUnlocked = d.is_unlocked;
+              const items: any[] = d.items || [];
+              return (
+                <div
+                  key={d.id}
+                  id={`day-card-${d.id}`}
+                  className="panel p-5 bg-white border border-[#e2e8e2] rounded-2xl shadow-sm space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#edf1ee] pb-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-extrabold text-xs text-[#285d47] uppercase tracking-wider bg-[#e6f4ec] px-2.5 py-0.5 rounded-full border border-[#bde4ce]">
+                          Day {d.day_number}
+                        </span>
+                        <span className="text-[11px] font-semibold text-[#667a6e]">
+                          {d.trackName}
+                        </span>
+                        {isCompleted ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#166534] bg-[#dcfce7] px-2 py-0.5 rounded-full border border-[#86efac]">
+                            <CheckCircle2 size={12} /> Completed
+                          </span>
+                        ) : isUnlocked ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#1e40af] bg-[#dbeafe] px-2 py-0.5 rounded-full border border-[#93c5fd]">
+                            <Clock size={12} /> In Progress
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#64748b] bg-[#f1f5f9] px-2 py-0.5 rounded-full border border-[#cbd5e1]">
+                            <Lock size={12} /> Locked
+                          </span>
+                        )}
+                      </div>
+                      <h4 className="text-sm font-bold text-[#1d2f26] mt-1">{d.title}</h4>
+                      {d.description && (
+                        <p className="text-xs text-[#5d7066] mt-0.5">{d.description}</p>
+                      )}
+                    </div>
+                    {d.completed_at && (
+                      <span className="text-[11px] font-semibold text-[#166534] bg-[#ecfdf5] px-2.5 py-1 rounded-lg border border-[#a7f3d0]">
+                        Completed on {new Date(d.completed_at).toLocaleDateString()}
+                      </span>
+                    )}
+                  </div>
+
+                  {items.length === 0 ? (
+                    <p className="text-xs text-slate-400 italic">No study resources attached to this day.</p>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                      {items.map((it: any) => (
+                        <div key={it.id} className="p-3 rounded-xl border border-[#e0eae2] bg-[#f9fbf9] flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-[#697d72] block">
+                              {(it.item_type || 'resource').replace(/_/g, ' ')}
+                            </span>
+                            <span className="text-xs font-semibold text-[#1f3128] truncate block">
+                              {it.title}
+                            </span>
+                          </div>
+                          {it.url && (
+                            <a
+                              href={it.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[#285d47] hover:text-[#173e2e] shrink-0 p-1 rounded hover:bg-[#e5f4eb] transition"
+                              title="Open resource"
+                            >
+                              <ExternalLink size={13} />
+                            </a>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
           ) : (
             displayedAdminDays.map((d: any) => (
               <AdminDayReviewCard
@@ -1114,7 +1345,9 @@ export function StudentReviewsPage() {
                     Select a Student to View Performance Worksheet
                   </h3>
                   <p className="text-xs text-[#63766d] mt-0.5">
-                    Click any student below to view their 5-column Day progression, quiz scores, assignment links, and faculty reviews:
+                    {isToolkitSelected
+                      ? 'Click any assigned student below to view their Interview Kit module progress and completed days:'
+                      : 'Click any student below to view their 5-column Day progression, quiz scores, assignment links, and faculty reviews:'}
                   </p>
                 </div>
                 <button
@@ -1151,7 +1384,7 @@ export function StudentReviewsPage() {
 
                     <div className="flex items-center justify-between pt-2 border-t border-[#edf3ee] text-[11px]">
                       <span className="text-[#6d8076]">
-                        Instructor: <strong>{stu.teacher_name || 'Unassigned'}</strong>
+                        {isToolkitSelected ? 'Assigned by' : 'Instructor'}: <strong>{stu.teacher_name || 'Unassigned'}</strong>
                       </span>
                       <span className="font-semibold text-[#285d47] flex items-center gap-0.5 group-hover:translate-x-0.5 transition">
                         View Worksheet <ChevronRight size={12} />
@@ -1217,6 +1450,12 @@ export function StudentReviewsPage() {
                               cellContent = (
                                 <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#8f6424] bg-[#fbf2dc] px-2 py-0.5 rounded border border-[#f5deaa]">
                                   <Clock size={11} /> Review Pending
+                                </span>
+                              );
+                            } else if (val === 'Locked') {
+                              cellContent = (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#64748b] bg-[#f1f5f9] px-2 py-0.5 rounded border border-[#cbd5e1]">
+                                  <Lock size={11} /> Locked
                                 </span>
                               );
                             } else {
