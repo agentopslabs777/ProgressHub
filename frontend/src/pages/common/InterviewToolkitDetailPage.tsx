@@ -68,6 +68,7 @@ export function InterviewToolkitDetailPage() {
     queryKey: ['interview_toolkit', id],
     queryFn: () => interviewToolkitsApi.get(id),
     enabled: !!id,
+    staleTime: 60000,
   });
 
   // Module state (Admin & expand/collapse)

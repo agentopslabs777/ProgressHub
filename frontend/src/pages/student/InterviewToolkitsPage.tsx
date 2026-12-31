@@ -9,6 +9,7 @@ export function InterviewToolkitsPage() {
   const { data: toolkits = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: ['interview_toolkits'],
     queryFn: interviewToolkitsApi.list,
+    staleTime: 60000,
   });
 
   if (isLoading) return <LoadingState label="Loading Interview Tool Kits" />;

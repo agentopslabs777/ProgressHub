@@ -1,8 +1,9 @@
+from collections import defaultdict
 from datetime import datetime
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from backend.app.db.session import get_db
 from backend.app.models.models import (
@@ -76,6 +77,13 @@ def _serialize_item(item: InterviewToolkitItem) -> dict:
     }
 
 
+def _load_toolkit_options():
+    return (
+        selectinload(InterviewToolkit.modules),
+        selectinload(InterviewToolkit.days).selectinload(InterviewToolkitDay.items),
+    )
+
+
 def _serialize_toolkit_detail(
     tk: InterviewToolkit,
     completed_day_ids: set,
@@ -97,7 +105,7 @@ def _serialize_toolkit_detail(
     if is_student:
         sorted_days = [d for d in sorted_days if d.published]
 
-    day_dict_by_id = {}
+    days_by_module = defaultdict(list)
     for day in sorted_days:
         group_key = day.module_id
         prev_completed = prev_completed_by_group.get(group_key, True)
@@ -116,7 +124,8 @@ def _serialize_toolkit_detail(
             "items": [_serialize_item(it) for it in sorted(day.items, key=lambda i: i.display_order)],
         }
         days_out.append(day_payload)
-        day_dict_by_id[day.id] = day_payload
+        if day.module_id:
+            days_by_module[day.module_id].append(day_payload)
         prev_completed_by_group[group_key] = is_completed
 
     sorted_modules = sorted(tk.modules, key=lambda m: (m.order_index, m.created_at))
@@ -127,11 +136,7 @@ def _serialize_toolkit_detail(
             "name": m.name,
             "description": m.description,
             "order_index": m.order_index,
-            "days": [
-                day_dict_by_id[d.id]
-                for d in sorted(m.days, key=lambda d: (d.day_number, d.created_at))
-                if d.id in day_dict_by_id
-            ],
+            "days": sorted(days_by_module.get(m.id, []), key=lambda d: d["day_number"]),
         }
         for m in sorted_modules
     ]
@@ -173,16 +178,25 @@ def list_interview_toolkits(
             InterviewToolkit.status == "published",
             InterviewToolkit.id.in_(assigned_ids),
         )
-    toolkits = query.order_by(InterviewToolkit.created_at.desc()).all()
+    toolkits = (
+        query.options(*_load_toolkit_options())
+        .order_by(InterviewToolkit.created_at.desc())
+        .all()
+    )
 
     completed_day_ids = set()
     if current_user.role == "student" and toolkits:
-        completed_day_ids = {
-            c.day_id
-            for c in db.query(InterviewToolkitDayCompletion)
-            .filter(InterviewToolkitDayCompletion.student_id == current_user.id)
-            .all()
-        }
+        all_day_ids = [d.id for tk in toolkits for d in tk.days]
+        if all_day_ids:
+            completed_day_ids = {
+                c.day_id
+                for c in db.query(InterviewToolkitDayCompletion.day_id)
+                .filter(
+                    InterviewToolkitDayCompletion.student_id == current_user.id,
+                    InterviewToolkitDayCompletion.day_id.in_(all_day_ids),
+                )
+                .all()
+            }
 
     is_student = current_user.role == "student"
     counts_by_tk = {}
@@ -236,7 +250,12 @@ def get_interview_toolkit(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    tk = db.query(InterviewToolkit).filter(InterviewToolkit.id == toolkit_id).first()
+    tk = (
+        db.query(InterviewToolkit)
+        .options(*_load_toolkit_options())
+        .filter(InterviewToolkit.id == toolkit_id)
+        .first()
+    )
     if not tk:
         raise HTTPException(status_code=404, detail="Interview Tool Kit not found")
     if current_user.role == "student":
@@ -305,7 +324,12 @@ def update_interview_toolkit(
     current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    tk = db.query(InterviewToolkit).filter(InterviewToolkit.id == toolkit_id).first()
+    tk = (
+        db.query(InterviewToolkit)
+        .options(*_load_toolkit_options())
+        .filter(InterviewToolkit.id == toolkit_id)
+        .first()
+    )
     if not tk:
         raise HTTPException(status_code=404, detail="Interview Tool Kit not found")
     if data.title is not None:
@@ -326,7 +350,12 @@ def delete_interview_toolkit(
     current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    tk = db.query(InterviewToolkit).filter(InterviewToolkit.id == toolkit_id).first()
+    tk = (
+        db.query(InterviewToolkit)
+        .options(*_load_toolkit_options())
+        .filter(InterviewToolkit.id == toolkit_id)
+        .first()
+    )
     if not tk:
         raise HTTPException(status_code=404, detail="Interview Tool Kit not found")
     db.delete(tk)
@@ -341,7 +370,12 @@ def add_toolkit_module(
     current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    tk = db.query(InterviewToolkit).filter(InterviewToolkit.id == toolkit_id).first()
+    tk = (
+        db.query(InterviewToolkit)
+        .options(*_load_toolkit_options())
+        .filter(InterviewToolkit.id == toolkit_id)
+        .first()
+    )
     if not tk:
         raise HTTPException(status_code=404, detail="Interview Tool Kit not found")
 
@@ -403,7 +437,12 @@ def add_toolkit_day(
     current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    tk = db.query(InterviewToolkit).filter(InterviewToolkit.id == toolkit_id).first()
+    tk = (
+        db.query(InterviewToolkit)
+        .options(*_load_toolkit_options())
+        .filter(InterviewToolkit.id == toolkit_id)
+        .first()
+    )
     if not tk:
         raise HTTPException(status_code=404, detail="Interview Tool Kit not found")
 
@@ -539,7 +578,12 @@ def complete_toolkit_day(
     if not day:
         raise HTTPException(status_code=404, detail="Toolkit day not found")
 
-    tk = db.query(InterviewToolkit).filter(InterviewToolkit.id == day.toolkit_id).first()
+    tk = (
+        db.query(InterviewToolkit)
+        .options(*_load_toolkit_options())
+        .filter(InterviewToolkit.id == day.toolkit_id)
+        .first()
+    )
     if not tk or tk.status != "published":
         raise HTTPException(status_code=404, detail="Interview Tool Kit not found")
 
@@ -599,7 +643,12 @@ def assign_toolkit_to_students(
     current_user: User = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    tk = db.query(InterviewToolkit).filter(InterviewToolkit.id == toolkit_id).first()
+    tk = (
+        db.query(InterviewToolkit)
+        .options(*_load_toolkit_options())
+        .filter(InterviewToolkit.id == toolkit_id)
+        .first()
+    )
     if not tk:
         raise HTTPException(status_code=404, detail="Interview Tool Kit not found")
 

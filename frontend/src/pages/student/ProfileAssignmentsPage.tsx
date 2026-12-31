@@ -75,11 +75,13 @@ export function ProfileAssignmentsPage() {
         description="Complete your Resume, LinkedIn, GitHub, and Digital Portfolio checklists step by step."
       />
 
-      <ProfileProgressOverview
-        items={items}
-        selectedCategory={selectedCategory}
-        onSelectCategory={setSelectedCategory}
-      />
+      {items.length > 0 && (
+        <ProfileProgressOverview
+          items={items}
+          selectedCategory={selectedCategory}
+          onSelectCategory={setSelectedCategory}
+        />
+      )}
 
       <div className="space-y-4">
         <div className="flex items-center justify-between">

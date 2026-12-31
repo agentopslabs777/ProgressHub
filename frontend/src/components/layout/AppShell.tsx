@@ -7,7 +7,7 @@ import {
   ShieldAlert, Bell, LogOut, Menu, X, ChevronRight, Sparkles,
   FileSpreadsheet, Gift, Wallet, CreditCard, ShoppingBag, Receipt, Award, KeyRound, Clock, CheckSquare, Compass
 } from 'lucide-react';
-import { User, authApi, notificationsApi } from '@/services/api';
+import { User, authApi, notificationsApi, checklistAssignmentsApi } from '@/services/api';
 import { Modal } from '@/components/common/UIComponents';
 
 interface AppShellProps {
@@ -90,10 +90,19 @@ export function AppShell({ user, children }: AppShellProps) {
     { label: 'Messages / Chat', href: '/chat', icon: MessageSquare },
   ];
 
+  const { data: studentChecklists = [] } = useQuery({
+    queryKey: ['student_checklist_assignments'],
+    queryFn: () => checklistAssignmentsApi.listMine(),
+    enabled: user.role === 'student',
+    staleTime: 60000,
+  });
+
   const studentNav = [
     { label: 'Overview', href: '/dashboard', icon: LayoutDashboard },
     { label: 'My Programs', href: '/my-programs', icon: BookOpen },
-    { label: 'Profile Assignments', href: '/profile-assignments', icon: CheckSquare },
+    ...(studentChecklists.length > 0
+      ? [{ label: 'Profile Assignments', href: '/profile-assignments', icon: CheckSquare }]
+      : []),
     { label: 'Interview Tool Kit', href: '/interview-toolkits', icon: Compass },
     { label: 'Explore & Purchase Programs', href: '/explore-programs', icon: ShoppingBag },
     { label: 'Reward Points Wallet', href: '/wallet', icon: Wallet },
